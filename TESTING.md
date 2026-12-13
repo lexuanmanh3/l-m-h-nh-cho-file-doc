@@ -1,6 +1,6 @@
 # Bằng chứng kiểm thử
 
-Trạng thái ngày 13/12/2026: **chưa xác nhận production**.
+Trạng thái ngày 14/12/2026: **chưa xác nhận production**.
 
 ## Đã thực hiện
 
@@ -13,6 +13,12 @@ Trạng thái ngày 13/12/2026: **chưa xác nhận production**.
 - CI GitHub trên Linux đã cài dependencies, chạy lint/tests/Bash và build Docker thành công. Kiểm tra startup container được bổ sung vào workflow; xem kết quả run của commit hiện tại trước khi nghiệm thu.
 - `scripts.preflight` xác nhận chưa có ADC hoặc secret dùng được của ứng dụng trong môi trường hiện tại.
 - Bổ sung kiểm thử cho chế độ tự quét: mặc định tắt, thiếu ngân sách/secret, lọc trạng thái bài, phạm vi thử/toàn bộ, chống trùng, cursor, lỗi từng dòng, lease đồng thời, scheduler và local worker. Có kiểm thử một ô Link Doc lỗi không chặn bài tiếp theo. Lượt local sau thay đổi đạt 41/41 ca; API thật vẫn chưa được cấu hình.
+
+## Local + ChatGPT
+
+49 tests đạt trên Windows: có DPAPI thật, luồng/quét bài không gọi OpenAI, nhập ảnh không ghi đè, chặn ảnh trùng giữa các ô, file ảnh hỏng, bản nháp không khớp nguồn Google và duyệt đầy đủ trước khi Check hình. Lint/JavaScript đạt. Pipeline Google trong tests vẫn giả lập; đây không phải bằng chứng upload Drive.
+
+Ngày 14/12/2026 đã tạo 11 ảnh thực tế cho 4 bài bằng công cụ image_gen có sẵn trong cuộc trò chuyện: số lượng 3/2/3/3. Mỗi ảnh là một yêu cầu riêng. Đã nhập qua HTTP của ứng dụng local, mã hóa WebP quality 95 và đọc lại đúng 1200 × 675. 11 phiên bản chưa duyệt, trạng thái awaiting_upload; không upload Drive hoặc thay đổi checkbox. Đây là kiểm thử tạo/nhận ảnh bằng công cụ trong cuộc trò chuyện, không phải OpenAI Image API hoặc Canva API.
 
 ## Chưa thực hiện
 

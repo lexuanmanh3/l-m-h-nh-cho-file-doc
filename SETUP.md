@@ -1,23 +1,36 @@
-# Thiết lập lần đầu
+# Thiết lập local + ChatGPT
 
-Ứng dụng chưa thể tạo ảnh thật khi chưa có Google Cloud và OpenAI API. Các bước dưới đây cần chủ tài khoản tự đăng nhập, xác nhận quyền và thiết lập thanh toán. Không gửi API key hoặc thông tin thẻ qua chat.
+Chạy **start-local.cmd**, sau đó mở http://127.0.0.1:8788. Cần Windows và Python 3.14. Không cần bật Cloud Billing hoặc nhập OpenAI API key cho chế độ ChatGPT.
 
-## 1. Google Cloud
+## Tạo ảnh bằng ChatGPT
 
-Mở [Google Cloud Console](https://console.cloud.google.com/), đăng nhập tài khoản của bạn và tạo/chọn project. Ghi lại **Project ID**. Project ID có thể chia sẻ để cấu hình; nó không phải API key hoặc client secret.
+Chọn cách tạo ảnh **ChatGPT** trong Cấu hình. Tiếp nhận bài từ Sheet hoặc nhập bản nháp thủ công. Lấy prompt phân tích, gửi vào ChatGPT rồi nhập JSON kế hoạch. Mỗi ô ảnh có prompt riêng: tạo một ảnh trong ChatGPT, tải xuống rồi nhập đúng ô. Dashboard xuất WebP 1200 × 675, quality 95, cho xem trước/tải xuống và giữ lịch sử phiên bản.
 
-Tạo tài khoản Cloud Billing và liên kết với project theo [hướng dẫn chính thức](https://docs.cloud.google.com/billing/docs/how-to/create-billing-account). Nếu đã có billing account, [bật billing cho project](https://docs.cloud.google.com/billing/docs/how-to/modify-project). Chủ tài khoản tự nhập phương thức thanh toán và xác nhận các bước có chi phí. Đặt ngân sách/cảnh báo Cloud Billing phù hợp.
+Đây là luồng có bước chuyển dữ liệu thủ công. ChatGPT và OpenAI API là các dịch vụ được cấu hình riêng. Ứng dụng không tự sử dụng phiên đăng nhập ChatGPT để gọi API, không lấy cookie hoặc gọi endpoint riêng của ChatGPT. [Hướng dẫn tạo và tải ảnh trong ChatGPT](https://help.openai.com/en/articles/11084440-images-in-chatgpt).
 
-Sau bước này mới chạy `deploy/cloudrun.sh` theo README, cấu hình OAuth của Google cho Sheet/Docs/Drive và lưu refresh token qua Secret Manager. Việc kết nối Google Drive trong ChatGPT không tự cấp credential cho ứng dụng riêng này.
+## Kết nối Google để đọc bài, upload và cập nhật Sheet
 
-## 2. OpenAI API
+Google Drive kết nối trong ChatGPT cấp quyền cho cuộc trò chuyện, không cấp refresh token cho phần mềm local. Ứng dụng cần được bạn cấp quyền một lần:
 
-Mở [API Platform](https://platform.openai.com/), đăng nhập, tạo/chọn project API và thiết lập [API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform). Billing API được quản lý riêng với gói ChatGPT. Nếu tài khoản có ưu đãi API credits, kiểm tra số dư trong đúng API organization; không tự coi gói ChatGPT là quyền gọi API miễn phí.
+1. Trong project `thangmaynhanphat` tại Google Cloud Console, bật **Google Sheets API**, **Google Docs API** và **Google Drive API**. Phần mềm local không sử dụng Cloud Run, Firestore hoặc Secret Manager.
+2. Cấu hình Google Auth Platform/OAuth consent với tên ứng dụng và email liên hệ của bạn. Nếu đang Testing, thêm chính tài khoản Google có quyền đọc Sheet/Docs và ghi vào các folder ảnh vào Test users.
+3. Tạo OAuth client loại **Desktop app**, tải JSON client về máy. Không đưa file này lên GitHub hoặc gửi qua chat.
+4. Từ thư mục project, chạy lệnh sau, thay đường dẫn bằng file JSON vừa tải:
 
-Tạo key theo [hướng dẫn API key chính thức](https://help.openai.com/en/articles/4936850-where-do-i-find-my-openai-api-key). Không gửi key qua chat hoặc commit vào GitHub. Nhập key trực tiếp ở dashboard được bảo vệ, chọn OpenAI và Lưu vào Secret Manager. Cấu hình ngân sách và mức dự phòng theo model đã chọn.
+```powershell
+.\.venv\Scripts\python.exe -m scripts.google_oauth --client-file "C:\duong-dan\oauth-client.json"
+```
 
-## 3. Chạy thử có kiểm soát
+Trình duyệt mở trang đăng nhập/cấp quyền Google. Chủ tài khoản tự đăng nhập và chấp thuận. Script lưu OAuth mã hóa bằng Windows DPAPI theo tài khoản Windows hiện tại, không in token. Không cần gcloud auth, Project ID trong .env hoặc Secret Manager cho bản local.
 
-Canva có thể để tắt trong lượt đầu. Sau khi cấu hình Google/OpenAI và kiểm tra kết nối, bật tự động cho 4 bài thử, quét ngay, kiểm tra ảnh và duyệt từng ảnh. Không bật phạm vi tất cả bài trước khi pipeline thật được xác nhận.
+5. Chọn **Kiểm tra kết nối** trong dashboard. Chỉ tiếp tục khi Sheet, Docs và quyền folder đều thành công. Bật tự quét nếu muốn tự tiếp nhận bài đã Check Content; chế độ ChatGPT sẽ chờ bạn tạo kế hoạch/ảnh.
 
-Việc thiết lập thanh toán có thể làm phát sinh chi phí Cloud hoặc API. Lượt kiểm thử bằng giả lập hoặc CI thành công không thay thế kiểm thử tạo ảnh thật.
+OAuth ở chế độ Testing có thể hết hạn; cần cấp quyền lại hoặc hoàn thiện consent để dùng lâu dài. Tham khảo [Google Sheets Python quickstart](https://developers.google.com/workspace/sheets/api/quickstart/python) cho các bước OAuth Desktop.
+
+## Upload và duyệt
+
+Sau khi nhập ảnh, chạy tác vụ local để upload vào đúng folder trong cột Hình. Với bản nháp nhập thủ công, ứng dụng đọc lại Sheet/Doc trước khi upload và chặn nếu nội dung hoặc folder không khớp. Chỉ ảnh đã upload và kiểm tra trên Drive mới được duyệt. Sau khi toàn bộ ảnh đang chọn đã được bạn duyệt, chạy tác vụ cuối để kiểm tra lại và cập nhật Check hình/SL Ảnh. Không xóa hoặc ghi đè ảnh cũ.
+
+## Tùy chọn API/Cloud sau này
+
+Muốn tự động ở bước phân tích/tạo ảnh, chọn OpenAI API, cấu hình key riêng và ngân sách theo README. Canva chỉ chạy khi bạn bật và đã cấp Canva OAuth. Cloud Run và Secret Manager là lựa chọn triển khai riêng, cần thiết lập Google Cloud/Billing; hiện chưa triển khai hoặc kiểm thử API thật cho các phần này.

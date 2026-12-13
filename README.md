@@ -1,6 +1,6 @@
 # SnapSave AI Image Automation
 
-Ứng dụng tạo ảnh độc lập từ Google Docs, quản lý tiến độ và duyệt ảnh bằng dashboard tiếng Việt. Google Sheet SnapSave và tab `key blog` đã được đặt làm cấu hình mặc định.
+Ứng dụng hỗ trợ local + ChatGPT hoặc OpenAI API, xử lý ảnh độc lập từ Google Docs, quản lý tiến độ và duyệt ảnh bằng dashboard tiếng Việt. Google Sheet SnapSave và tab `key blog` đã được đặt làm cấu hình mặc định.
 
 **Trạng thái: bản triển khai ban đầu, chưa được xác nhận production. Chưa chạy OpenAI Image API, Canva API hoặc triển khai Google Cloud thật.** Kiểm thử giả lập không thay thế kiểm thử API thực tế. Xem [TESTING.md](TESTING.md).
 
@@ -19,54 +19,37 @@ Repository ban đầu trống; mã nguồn được xây dựng mới theo yêu 
 - Tạo thiết kế Canva riêng cho từng ảnh khi bật Canva. Không sửa một thiết kế chung hoặc thêm trang vào design có sẵn.
 - Chỉ ghi boolean `TRUE` vào Check hình và cập nhật SL Ảnh sau khi toàn bộ phiên bản đang chọn đã được người dùng duyệt, file trên Drive đã được kiểm tra lại và nguồn Doc/folder vẫn khớp.
 
-## Chạy local
+## Chạy local + ChatGPT
 
-Yêu cầu Python 3.14. Chạy từ thư mục gốc repository:
+Yêu cầu Windows và Python 3.14. Giải nén project rồi mở **start-local.cmd**. Lần đầu script cài dependencies, khởi động dịch vụ chỉ ở `127.0.0.1:8788` và mở dashboard. Dữ liệu nằm trong `data/`, không được commit. Nếu đã có môi trường:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-Copy-Item .env.example .env
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8787
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8788
 ```
 
-Mở http://127.0.0.1:8787. Local dùng SQLite và ổ đĩa cho tiến độ/ảnh; secret vẫn phải đi qua Secret Manager. Không đưa chế độ development lên Internet. Production khởi động thất bại nếu thiếu các tham số Cloud bắt buộc.
+Bản local mới mặc định chọn **ChatGPT**. Cấu hình cũ được giữ nguyên, có thể đổi trong dashboard. Chế độ được cố định cho từng bài lúc tiếp nhận, không thay chế độ tác vụ API đã có. Cloud dùng chế độ API.
 
-Khi bật chế độ tự động, bản local có vòng xử lý nền trong tiến trình FastAPI: quét khoảng mỗi 5 phút và lần lượt chạy tác vụ đang chờ, không cần bấm từng tác vụ. Phải giữ ứng dụng local chạy; khi tắt máy nó sẽ dừng. Bản Cloud dùng Cloud Scheduler/Cloud Tasks, không phụ thuộc vòng nền của web container.
+1. Đọc bài từ Sheet khi đã kết nối Google, hoặc nhập bản nháp với nội dung và đúng link Doc/folder khi chưa kết nối.
+2. Chọn **Lấy prompt phân tích bài**, dán vào ChatGPT. ChatGPT quyết định số ảnh theo nội dung và trả JSON. Dán JSON vào ô kế hoạch rồi chọn **Nhận kế hoạch ảnh**.
+3. Với mỗi ô, lấy **Prompt ảnh này**, gửi riêng trong ChatGPT và tải ảnh xuống. Chọn file, xác nhận ảnh được tạo độc lập. Mỗi ô nhận một ảnh; ảnh trùng checksum với ô khác bị chặn.
+4. Ứng dụng xuất WebP 1200 × 675, quality 95, giữ toàn bộ khung ảnh; xem trước hoặc tải WebP ngay trên máy. Muốn ảnh khác, chọn **Tạo phiên bản mới** rồi tạo riêng trong ChatGPT; bản cũ được giữ.
+5. Cấu hình Google OAuth và chọn **Chạy tác vụ local tiếp theo** để upload. Bản nháp phải khớp nguồn Sheet/Doc và quyền folder hiện tại. Sau upload, duyệt từng ảnh và chạy tác vụ cuối để kiểm tra rồi tích Check hình.
 
-Trong Cấu hình & API có thể đổi Spreadsheet ID, tên tab, phạm vi quét, model, chất lượng tạo, giới hạn ảnh, ngân sách và tên secret. Giá trị bí mật nhập qua dashboard được thêm trực tiếp thành phiên bản Secret Manager; không trả lại giá trị cho trình duyệt, lưu trong localStorage hoặc commit vào Git.
+Đây là luồng có bước chuyển dữ liệu giữa ChatGPT và dashboard. Ứng dụng không lấy cookie hoặc dùng endpoint riêng của ChatGPT, không tự dùng phiên đăng nhập ChatGPT như API. Không cần OpenAI key/ngân sách API; giới hạn tạo ảnh phụ thuộc gói ChatGPT. Kết nối Google Drive trong cuộc trò chuyện không cấp credential cho ứng dụng local. Xem [SETUP.md](SETUP.md).
 
-Google Cloud Project của phiên chạy là tham số triển khai `GOOGLE_CLOUD_PROJECT`, không phải API key. Hai chuỗi chưa xác định loại do người dùng cung cấp chưa được sử dụng hoặc ghi vào mã nguồn.
+Local dùng SQLite/ổ đĩa. Khóa OAuth/API được mã hóa bằng **Windows DPAPI CurrentUser**; không cần gcloud, ADC, Secret Manager hoặc Cloud Billing để chạy dashboard/chuẩn hóa ảnh local. File DPAPI chỉ giải mã được bởi tài khoản Windows hiện tại trên máy đó. Cloud vẫn dùng Secret Manager, không lưu khóa plaintext. Không đưa chế độ development lên Internet.
 
-## Tài khoản Google và secret
+## Google OAuth và tùy chọn API
 
-Google Drive My Drive cần OAuth của người dùng có quyền truy cập Sheet, Docs và folder ảnh; tài khoản đó cũng phải có dung lượng lưu trữ. Service account thuần có thể gặp giới hạn quota Drive, vì vậy ứng dụng này sử dụng Google OAuth user refresh token cho Workspace và ADC/service account cho hạ tầng Cloud.
+Google My Drive dùng OAuth của tài khoản có quyền đọc Sheet/Docs và ghi vào folder ảnh. Xem SETUP để tạo OAuth Desktop client và chạy `scripts.google_oauth` không có `--project` nhằm lưu mã hóa local. Script không in token. OAuth Testing có thể hết hạn; cần hoàn thiện consent trước khi vận hành lâu dài.
 
-Tạo ba secret rỗng trong Secret Manager (script triển khai cũng tạo chúng):
+OpenAI API chỉ cần khi chọn cách tạo ảnh **OpenAI API**. Nhập key trực tiếp trong dashboard, cấu hình model và ngân sách. Canva là tùy chọn; JSON gồm access_token và có thể thêm refresh_token, client_id, client_secret, expires_at để tự làm mới. Không gửi khóa qua chat hoặc GitHub.
 
-```bash
-gcloud secrets create ai-image-google-oauth --replication-policy=automatic
-gcloud secrets create ai-image-openai --replication-policy=automatic
-gcloud secrets create ai-image-canva --replication-policy=automatic
-```
-
-Tài khoản chạy local cần `gcloud auth application-default login`, Project ID trong `.env`, quyền đọc/thêm version trên đúng các secret này. Không dùng service account key JSON dài hạn.
-
-Đối với Google OAuth, tạo OAuth Desktop client trên Google Cloud, bật Sheets/Docs/Drive APIs, cấu hình consent và thêm đúng tài khoản thử nghiệm nếu app đang ở chế độ Testing. Chạy trên máy local:
-
-```bash
-python -m scripts.google_oauth --client-file /duong-dan/oauth-client.json --project YOUR_PROJECT_ID
-```
-
-Script yêu cầu người dùng đăng nhập Google trong trình duyệt rồi lưu refresh token trực tiếp vào Secret Manager; không in token. Consent OAuth cần được cấu hình phù hợp trước khi vận hành lâu dài; token ở chế độ thử nghiệm có thể hết hạn. File OAuth client không được commit.
-
-Hoặc nhập Google OAuth JSON vào dashboard với các trường `client_id`, `client_secret`, `refresh_token`. OpenAI là API key có billing và quyền sử dụng model đã chọn. Canva JSON gồm `access_token`; để làm mới tự động, thêm `refresh_token`, `client_id`, `client_secret`, `expires_at` (Unix seconds). Cần quyền upload asset và tạo design; hoàn tất luồng OAuth Canva của integration trước khi nhập token. Token xoay được lưu thành phiên bản Secret Manager mới.
-
-Sau khi lưu secret, chọn **Kiểm tra kết nối**. Kết quả đọc secret chỉ chứng minh quyền Secret Manager, chưa chứng minh Image/Canva API thành công.
+Trên Cloud, script bootstrap tạo các secret rỗng `ai-image-google-oauth`, `ai-image-openai`, `ai-image-canva`, cấp quyền tối thiểu cho runtime. Chạy OAuth với `--project YOUR_PROJECT_ID` để lưu refresh token vào Secret Manager. Các giá trị nhập từ dashboard Cloud tạo phiên bản secret mới. Không sử dụng service account key JSON dài hạn.
 
 ## Ngân sách và retry
 
-Ngân sách mặc định bằng 0 để chặn các lượt gọi trả phí trước khi cấu hình. Nhập hạn mức tháng và mức dự phòng cho từng lượt phân tích/tạo ảnh, tính bằng USD. Các giá trị được lưu bằng số nguyên micro USD; sổ tháng tính theo Asia/Bangkok.
+Phần này áp dụng cho chế độ OpenAI API. ChatGPT nhận ảnh không gọi API hoặc đặt chỗ ngân sách. Ngân sách mặc định bằng 0 để chặn các lượt gọi trả phí trước khi cấu hình. Nhập hạn mức tháng và mức dự phòng cho từng lượt phân tích/tạo ảnh, tính bằng USD. Các giá trị được lưu bằng số nguyên micro USD; sổ tháng tính theo Asia/Bangkok.
 
 Firestore transaction đặt chỗ ngân sách trước khi gửi API. Việc giảm hạn mức áp dụng ngay cho tác vụ đã xếp hàng. Sổ dự phòng sử dụng mức do quản trị viên nhập, **không phải hóa đơn OpenAI thực tế và không đảm bảo hóa đơn không vượt ngân sách khi mức dự phòng bị đặt thấp**. Cần đối chiếu bảng giá hiện hành, độ dài prompt, quality/size/model và cấu hình hạn mức tại nhà cung cấp. Usage và request ID của các phản hồi thành công được giữ cùng biên nhận ảnh/kế hoạch.
 
@@ -78,10 +61,10 @@ Firestore transaction đặt chỗ ngân sách trước khi gửi API. Việc gi
 
 ## Bật chế độ tự động
 
-1. Cấu hình Google OAuth, OpenAI secret và ngân sách trước. Nếu chưa có tài khoản Cloud/OpenAI, xem [SETUP.md](SETUP.md).
+1. Cấu hình Google OAuth trước. Với API, thêm OpenAI secret/ngân sách; chế độ ChatGPT không cần hai mục này. Nếu chưa có tài khoản Cloud/OpenAI, xem [SETUP.md](SETUP.md).
 2. Trong Cấu hình & API, chọn **Tự quét bài đã Check Content, chưa Check hình, rồi tạo ảnh**. Giữ phạm vi **Chỉ 4 bài chạy thử** cho lần đầu; sau khi nghiệm thu mới đổi sang tất cả bài đủ điều kiện.
 3. Lưu cấu hình, chọn **Quét Sheet ngay** hoặc chờ lượt quét. Dashboard hiển thị trạng thái, thời điểm, số bài nhận và lỗi. Chưa đủ secret/ngân sách thì quét bị chặn trước khi nhận bài hoặc gọi API trả phí.
-4. Ứng dụng tự đọc từng Doc, phân tích số lượng ảnh, tạo từng ảnh riêng, xuất WebP và upload vào đúng folder. Bài đã có trong tiến độ sẽ được bỏ qua, kể cả bài đang lỗi để tránh tự tạo lại và mất phí trùng.
+4. Chế độ API tự phân tích/tạo từng ảnh riêng, xuất WebP và upload. Chế độ ChatGPT tự tiếp nhận Doc rồi dừng ở Chờ kế hoạch ChatGPT để bạn chuyển prompt/kết quả. Bài đã có trong tiến độ sẽ được bỏ qua, kể cả bài đang lỗi để tránh tự tạo lại và mất phí trùng.
 5. Duyệt ảnh trong dashboard. Chỉ sau khi mọi ảnh đang chọn đã được duyệt và kiểm tra lại, Check hình mới được tích. Chế độ tự động không tự tích Check Content hoặc tự đánh giá chất lượng bài thay người biên tập.
 
 Mỗi lượt nhận tối đa 1–5 bài theo cấu hình. Phạm vi toàn bộ vẫn giới hạn bởi dòng cuối cần quét. Nếu Doc đã đổi nội dung trong một job hiện có, cần dùng thao tác lưu trữ/mở lại theo hướng dẫn thay vì tự ghi đè bản đã duyệt.

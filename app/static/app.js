@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
-const labels = {planning:'Đang phân tích',processing:'Đang xử lý',awaiting_review:'Chờ duyệt',approved:'Đã duyệt',finalizing:'Kiểm tra cuối',completed:'Hoàn tất',reopening:'Đang mở lại',needs_attention:'Cần xử lý',needs_reconcile:'Cần đối soát',failed:'Lỗi',queued:'Trong hàng đợi',uploading:'Đang upload',archived:'Đã lưu trữ'};
+const labels = {awaiting_plan:'Chờ kế hoạch ChatGPT',awaiting_image:'Chờ ảnh từ ChatGPT',awaiting_upload:'Đã có ảnh local · chờ upload',planning:'Đang phân tích',processing:'Đang xử lý',awaiting_review:'Chờ duyệt',approved:'Đã duyệt',finalizing:'Kiểm tra cuối',completed:'Hoàn tất',reopening:'Đang mở lại',needs_attention:'Cần xử lý',needs_reconcile:'Cần đối soát',failed:'Lỗi',queued:'Trong hàng đợi',uploading:'Đang upload',archived:'Đã lưu trữ'};
 const money = (micros) => new Intl.NumberFormat('vi-VN',{style:'currency',currency:'USD',maximumFractionDigits:3}).format((micros || 0)/1000000);
 function element(tag, text, cls) { const node=document.createElement(tag); if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node; }
 function notice(text,error=false){$('notice').textContent=text;$('notice').className=error?'error':'';$('notice').hidden=false;}
@@ -14,10 +14,10 @@ function badge(status){return element('span',labels[status]||status,'badge '+(['
 function safeLink(url,text){const link=element('a',text);try{const parsed=new URL(url);if(parsed.protocol==='https:' && (parsed.hostname==='drive.google.com'||parsed.hostname==='docs.google.com'||parsed.hostname==='www.canva.com'||parsed.hostname==='canva.com')){link.href=url;link.target='_blank';link.rel='noopener noreferrer';}}catch{}return link;}
 function card(job,slot){const v=slot.versions.find(v=>v.id===slot.active);const article=element('article',undefined,'image-card');if(v.artifact){const image=element('img');image.src=`/api/jobs/${job.id}/images/${v.id}`;image.alt=v.brief.alt;image.loading='lazy';article.append(image);}else{article.append(element('div',labels[v.status]||'Chưa có ảnh','image-placeholder'));}const body=element('div',undefined,'image-body');body.append(badge(v.status),element('h3',v.brief.section),element('p',v.brief.reason),element('p','ALT: '+v.brief.alt));if(v.checks)body.append(element('p',`1200 × 675 · WebP 95 · ${Math.round(v.checks.bytes/1024)} KB`));if(v.error)body.append(element('p',v.error));if(v.drive)body.append(safeLink(v.drive.url,'Mở ảnh trên Drive ↗'));if(v.canva){body.append(document.createElement('br'),safeLink(v.canva.url,'Chỉnh sửa trên Canva ↗'));}const actions=element('div',undefined,'image-actions');
 if(v.status==='awaiting_review'){const check=element('label',undefined,'check');const input=element('input');input.type='checkbox';check.append(input,document.createTextNode('Tôi đã kiểm tra nội dung, chữ và ảnh độc lập'));body.append(check);const approve=element('button','Duyệt ảnh','primary');approve.addEventListener('click',()=>{if(!input.checked){notice('Hãy kiểm tra ảnh và tích xác nhận trước khi duyệt.',true);return;}action(()=>api(`/api/jobs/${job.id}/images/${v.id}/approve`,'POST',{sha256:v.checks.sha256,reviewed:true}),'Đã duyệt phiên bản ảnh.');});actions.append(approve);}
-if(!['completed','finalizing','reopening','archived'].includes(job.status)){const regenerate=element('button','Tạo phiên bản mới','secondary');regenerate.addEventListener('click',()=>{const uncertain=v.status==='needs_reconcile';if(!window.confirm(uncertain?'Lượt gọi trước chưa rõ kết quả. Bạn đã đối soát và đồng ý phát sinh chi phí tạo một ảnh mới?':'Tạo lại riêng ảnh này? Bản cũ được giữ lại; lượt gọi mới có thể phát sinh phí.'))return;const prompt=window.prompt('Prompt mới (để trống để giữ prompt hiện tại):','');if(prompt===null)return;action(()=>api(`/api/jobs/${job.id}/images/${v.id}/regenerate`,'POST',{prompt:prompt||null,acknowledge_uncertain:uncertain}),'Đã xếp hàng phiên bản mới.');});actions.append(regenerate);}body.append(actions);article.append(body);return article;}
-function renderJobs(){const container=$('jobs');container.replaceChildren();$('empty').hidden=state.jobs.length>0;$('job-count').textContent=state.jobs.length;for(const job of state.jobs){const section=element('section',undefined,'job panel');const head=element('div',undefined,'job-header');const info=element('div');info.append(element('h2',job.title||job.source.keyword));const meta=element('div',undefined,'job-meta');meta.append(element('span','Dòng '+job.source.row),safeLink(job.source.doc_url,'Bài viết ↗'),safeLink(job.source.folder_url,'Folder ảnh ↗'));info.append(meta);head.append(info,badge(job.status));section.append(head);if(job.error)section.append(element('div',job.error,'job-error'));const grid=element('div',undefined,'image-grid');for(const slot of job.slots)grid.append(card(job,slot));if(!job.slots.length)grid.append(element('p','Kế hoạch ảnh đang chờ phân tích nội dung.'));section.append(grid,operationalControls(job));const history=element('details',undefined,'version-log');history.append(element('summary',`Lịch sử phiên bản · ${job.existing_files.length} file cũ được giữ nguyên`));for(const slot of job.slots)for(const v of slot.versions){if(v.drive)history.append(safeLink(v.drive.url,`${v.brief.slug} · ${v.id.slice(0,8)} · ${labels[v.status]||v.status}${slot.active===v.id?' · Đang chọn':''}`));}section.append(history);const tasks=element('details',undefined,'task-log');tasks.append(element('summary','Nhật ký tác vụ & chi phí dự phòng'));for(const task of job.tasks){const line=element('div',`${task.kind} · ${task.status} · lần ${task.attempts}${task.error?' · '+task.error:''}`);if(task.status==='failed'&&!task.external_pending){const retry=element('button','Thử lại','secondary');retry.addEventListener('click',()=>action(()=>api(`/api/jobs/${job.id}/tasks/${task.id}/retry`,'POST',{}),'Đã xếp hàng thử lại.'));line.append(retry);}tasks.append(line);}const cost=Object.values(job.charges).reduce((total,c)=>total+c.reserved_micros,0);tasks.append(element('p','Dự phòng của bài: '+money(cost)));section.append(tasks);container.append(section);}}
+if(!['completed','finalizing','reopening','archived'].includes(job.status)){const regenerate=element('button','Tạo phiên bản mới','secondary');regenerate.addEventListener('click',()=>{const uncertain=v.status==='needs_reconcile';if(!window.confirm(uncertain?'Lượt gọi trước chưa rõ kết quả. Bạn đã đối soát và đồng ý phát sinh chi phí tạo một ảnh mới?':(job.generation_mode==='chatgpt'?'Thêm ô để nhận ảnh mới từ ChatGPT? Bản cũ được giữ nguyên.':'Tạo lại riêng ảnh này? Bản cũ được giữ lại; lượt gọi mới có thể phát sinh phí.')))return;const prompt=window.prompt('Prompt mới (để trống để giữ prompt hiện tại):','');if(prompt===null)return;action(()=>api(`/api/jobs/${job.id}/images/${v.id}/regenerate`,'POST',{prompt:prompt||null,acknowledge_uncertain:uncertain}),'Đã tạo phiên bản mới. Với chế độ ChatGPT, hãy tạo ảnh riêng rồi nhập vào ô mới.');});actions.append(regenerate);}if(job.generation_mode==='chatgpt')chatgptImageControls(job,v,body,actions);body.append(actions);article.append(body);return article;}
+function renderJobs(){const container=$('jobs');container.replaceChildren();$('empty').hidden=state.jobs.length>0;$('job-count').textContent=state.jobs.length;for(const job of state.jobs){const section=element('section',undefined,'job panel');const head=element('div',undefined,'job-header');const info=element('div');info.append(element('h2',job.title||job.source.keyword));const meta=element('div',undefined,'job-meta');meta.append(element('span','Dòng '+job.source.row),safeLink(job.source.doc_url,'Bài viết ↗'),safeLink(job.source.folder_url,'Folder ảnh ↗'));info.append(meta);head.append(info,badge(job.status));section.append(head);if(job.error)section.append(element('div',job.error,'job-error'));const grid=element('div',undefined,'image-grid');for(const slot of job.slots)grid.append(card(job,slot));if(!job.slots.length)grid.append(element('p','Kế hoạch ảnh đang chờ phân tích nội dung.'));section.append(grid,operationalControls(job));if(job.generation_mode==='chatgpt')section.append(chatgptPlanControls(job));const history=element('details',undefined,'version-log');history.append(element('summary',job.source_verified===false?'Lịch sử phiên bản · Chưa kiểm tra lại file cũ trên Drive':`Lịch sử phiên bản · ${job.existing_files.length} file cũ được giữ nguyên`));for(const slot of job.slots)for(const v of slot.versions){if(v.drive)history.append(safeLink(v.drive.url,`${v.brief.slug} · ${v.id.slice(0,8)} · ${labels[v.status]||v.status}${slot.active===v.id?' · Đang chọn':''}`));}section.append(history);const tasks=element('details',undefined,'task-log');tasks.append(element('summary','Nhật ký tác vụ & chi phí dự phòng'));for(const task of job.tasks){const line=element('div',`${task.kind} · ${task.status} · lần ${task.attempts}${task.error?' · '+task.error:''}`);if(task.status==='failed'&&!task.external_pending){const retry=element('button','Thử lại','secondary');retry.addEventListener('click',()=>action(()=>api(`/api/jobs/${job.id}/tasks/${task.id}/retry`,'POST',{}),'Đã xếp hàng thử lại.'));line.append(retry);}tasks.append(line);}const cost=Object.values(job.charges).reduce((total,c)=>total+c.reserved_micros,0);tasks.append(element('p','Dự phòng của bài: '+money(cost)));section.append(tasks);container.append(section);}}
 function fillSettings(){const form=$('settings-form');for(const [key,value] of Object.entries(state.settings)){const input=form.elements.namedItem(key);if(input){if(input.type==='checkbox')input.checked=value;else input.value=value;}}for(const [name,key] of [['monthly_budget','monthly_budget_micros'],['planner_reserve','planner_reserve_micros'],['image_reserve','image_reserve_micros']])form.elements.namedItem(name).value=state.settings[key]/1000000;}
-async function refresh(){state=await api('/api/state');$('mode').textContent=state.mode==='production'?'Cloud · có bảo vệ':'Local · chưa triển khai';$('identity').textContent=state.reviewer;$('cloud-project').textContent=state.cloud_project?'Google Cloud Project: '+state.cloud_project:'Chưa cấu hình GOOGLE_CLOUD_PROJECT cho phiên chạy này.';$('local-run').hidden=state.mode!=='development';$('count-all').textContent=state.jobs.length;$('count-done').textContent=state.jobs.filter(j=>j.status==='completed').length;$('count-review').textContent=state.jobs.flatMap(j=>j.slots.map(s=>s.versions.find(v=>v.id===s.active))).filter(v=>v.status==='awaiting_review').length;const month=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).format(new Date());const dateParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(new Date());const monthKey=dateParts.find(p=>p.type==='year').value+'-'+dateParts.find(p=>p.type==='month').value;const budget=state.budgets.find(b=>b.month===monthKey);$('cost').textContent=money(budget?.reserved_micros);$('budget').textContent='Hạn mức '+money(state.settings.monthly_budget_micros)+' · '+month;renderJobs();renderAutomation();if(document.activeElement?.closest('form')===null)fillSettings();}
+async function refresh(){state=await api('/api/state');$('mode').textContent=state.mode==='production'?'Cloud · có bảo vệ':'Local · chưa triển khai';$('identity').textContent=state.reviewer;$('cloud-project').textContent=state.cloud_project?'Google Cloud Project: '+state.cloud_project:'Chưa cấu hình GOOGLE_CLOUD_PROJECT cho phiên chạy này.';$('local-run').hidden=state.mode!=='development';$('count-all').textContent=state.jobs.length;$('count-done').textContent=state.jobs.filter(j=>j.status==='completed').length;$('count-review').textContent=state.jobs.flatMap(j=>j.slots.map(s=>s.versions.find(v=>v.id===s.active))).filter(v=>v.status==='awaiting_review').length;const month=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).format(new Date());const dateParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(new Date());const monthKey=dateParts.find(p=>p.type==='year').value+'-'+dateParts.find(p=>p.type==='month').value;const budget=state.budgets.find(b=>b.month===monthKey);$('cost').textContent=money(budget?.reserved_micros);$('budget').textContent='Hạn mức '+money(state.settings.monthly_budget_micros)+' · '+month;renderJobs();renderAutomation();renderLocalMode();if(document.activeElement?.closest('form')===null)fillSettings();}
 $('refresh').addEventListener('click',()=>action(async()=>{},'Đã cập nhật tiến độ.'));
 $('sync').addEventListener('click',()=>{const rows=$('rows').value.split(/[\s,;]+/).filter(Boolean).map(Number);if(rows.some(n=>!Number.isInteger(n)||n<2)){notice('Nhập số dòng hợp lệ, cách nhau bằng dấu phẩy.',true);return;}action(()=>api('/api/sync','POST',{rows}),'Đã tiếp nhận bài và xếp hàng xử lý.');});
 $('dispatch').addEventListener('click',()=>action(()=>api('/api/dispatch','POST',{}),'Đã gửi các tác vụ chưa được xác nhận vào hàng đợi.'));
@@ -67,5 +67,83 @@ function renderAutomation(){
   const errors=(scan.errors||[]).map(e=>`Dòng ${e.row}: ${e.message}`).join(' · ');
   $('automation-detail').textContent=`${scope} · Mỗi 5 phút · ${time}${scan.message?' · '+scan.message:''}${errors?' · '+errors:''}`;
 }
+
+function showPrompt(title,prompt,help){
+  $('handoff-title').textContent=title;
+  $('handoff-text').value=prompt;
+  $('handoff-help').textContent=help;
+  $('handoff').showModal();
+}
+$('copy-handoff').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText($('handoff-text').value);notice('Đã sao chép prompt.');}
+  catch{$('handoff-text').focus();$('handoff-text').select();notice('Nhấn Ctrl+C để sao chép phần đã chọn.');}
+});
+
+function chatgptPlanControls(job){
+  const box=element('div',undefined,'task-log handoff-panel');
+  if(job.source_verified===false)box.append(element('p','Bản nháp local: chưa xác minh lại Sheet/Doc và quyền Google.'));
+  if(job.status!=='awaiting_plan')return box;
+  const copy=element('button','1. Lấy prompt phân tích bài','secondary');
+  copy.addEventListener('click',()=>action(async()=>{
+    const data=await api(`/api/jobs/${job.id}/chatgpt-prompt`);
+    showPrompt('Phân tích số ảnh trong ChatGPT',data.prompt,'Dán vào ChatGPT. Sao chép JSON kết quả vào ô kế hoạch của bài này.');
+  }));
+  const input=element('textarea');input.rows=7;input.placeholder='Dán JSON kế hoạch ảnh từ ChatGPT tại đây';input.setAttribute('aria-label','Kế hoạch ảnh JSON');
+  const save=element('button','2. Nhận kế hoạch ảnh','primary');
+  save.addEventListener('click',()=>action(async()=>{
+    let plan;try{plan=JSON.parse(input.value.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}
+    catch{throw new Error('Kế hoạch chưa phải JSON hợp lệ. Dán đầy đủ object {"images": [...]} từ ChatGPT.');}
+    await api(`/api/jobs/${job.id}/chatgpt-plan`,'POST',plan);
+  },'Đã nhận kế hoạch. Tạo và nhập từng ảnh độc lập vào đúng ô.'));
+  box.append(copy,input,save);return box;
+}
+
+function chatgptImageControls(job,v,body,actions){
+  const prompt=element('button','Prompt ảnh này','secondary');
+  prompt.addEventListener('click',()=>action(async()=>{
+    const data=await api(`/api/jobs/${job.id}/images/${v.id}/chatgpt-prompt`);
+    showPrompt(v.brief.section,data.prompt,'Gửi riêng prompt này trong ChatGPT, tải ảnh xuống rồi nhập vào đúng ô. Không ghép hoặc cắt collage.');
+  }));actions.append(prompt);
+  if(v.artifact){
+    const link=element('a','Tải WebP');link.href=`/api/jobs/${job.id}/images/${v.id}`;link.download=`${v.brief.slug}-${v.id.slice(0,12)}.webp`;actions.append(link);
+    return;
+  }
+  if(['completed','finalizing','reopening','archived'].includes(job.status))return;
+  const label=element('label','Ảnh đã tải từ ChatGPT');
+  const file=element('input');file.type='file';file.accept='image/png,image/jpeg,image/webp';label.append(file);
+  const check=element('label',undefined,'check');const independent=element('input');independent.type='checkbox';
+  check.append(independent,document.createTextNode('Đây là một ảnh được tạo riêng, không phải collage/cắt từ collage'));
+  const upload=element('button','Nhập & chuẩn hóa ảnh','primary');
+  upload.addEventListener('click',()=>action(async()=>{
+    const image=file.files[0];
+    if(!image||!independent.checked)throw new Error('Chọn một file ảnh và xác nhận ảnh được tạo độc lập.');
+    if(image.size>32*1024*1024)throw new Error('Ảnh vượt giới hạn 32 MB.');
+    const response=await fetch(`/api/jobs/${job.id}/images/${v.id}/import-image`,{
+      method:'POST',headers:{'Content-Type':'application/octet-stream','X-App-Request':'1','X-Independent-Image':'1'},body:image});
+    const data=await response.json();if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Không nhập được ảnh.');
+  },'Đã lưu WebP 1200 × 675, quality 95 trên máy. Kết nối Google và chạy tác vụ local để upload trước khi duyệt.'));
+  body.append(label,check);actions.append(upload);
+}
+
+function renderLocalMode(){
+  const local=state.mode==='development';
+  const manual=state.settings.generation_mode==='chatgpt';
+  $('chatgpt-draft').hidden=!(local&&manual);
+  $('mode').textContent=local?(manual?'Local · ChatGPT':'Local · OpenAI API'):'Cloud · có bảo vệ';
+  $('cloud-project').textContent=local?'Chạy trên máy của bạn. Không cần Cloud Billing cho dashboard và xử lý ảnh local.':('Google Cloud Project: '+state.cloud_project);
+  $('secret-help').textContent=local?'Khóa/tài khoản được mã hóa bằng Windows DPAPI theo tài khoản Windows hiện tại. Chế độ ChatGPT không cần OpenAI API key.':'Khóa được thêm thành phiên bản Secret Manager mới.';
+  if(manual)$('budget').textContent='Chế độ ChatGPT: không gọi OpenAI API';
+  $('dispatch').hidden=local;
+  apiSettingsVisibility(manual);
+}
+function apiSettingsVisibility(manual){
+  document.querySelectorAll('[data-api-only]').forEach(node=>node.hidden=manual);
+}
+$('settings-form').elements.namedItem('generation_mode').addEventListener('change',event=>apiSettingsVisibility(event.target.value==='chatgpt'));
+$('draft-form').addEventListener('submit',event=>{
+  event.preventDefault();const form=event.currentTarget;
+  const draft=Object.fromEntries(new FormData(form));draft.row=Number(draft.row);
+  action(()=>api('/api/local/articles','POST',draft),'Đã nhận bản nháp local. Lấy prompt phân tích để tiếp tục trong ChatGPT.');
+});
 
 

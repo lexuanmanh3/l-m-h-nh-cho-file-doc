@@ -12,11 +12,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Environment, PILOT_ROWS, Settings
+from app import chatgpt
 from app.engine import Conflict, Engine, find_version
-from app.media import CloudArtifacts, LocalArtifacts
-from app.providers import CanvaProvider, OpenAIProvider, SafeRetry
+from app.media import MAX_BYTES, CloudArtifacts, LocalArtifacts
+from app.providers import CanvaProvider, ImagePlan, OpenAIProvider, SafeRetry
 from app.queue import CloudQueue
-from app.secrets import SecretVault, validate_secret_input
+from app.secrets import LocalVault, SecretVault, validate_secret_input
 from app.store import FirestoreStore, SQLiteStore
 from app.workspace import Workspace
 
@@ -31,7 +32,10 @@ def services(env):
              else SQLiteStore(Path(env.data_dir) / "state.db"))
     artifacts = CloudArtifacts(env.google_cloud_project, env.storage_bucket) if cloud else LocalArtifacts(
         Path(env.data_dir) / "artifacts")
-    vault = SecretVault(env.google_cloud_project)
+    vault = SecretVault(env.google_cloud_project) if cloud else LocalVault(Path(env.data_dir) / "secrets")
+    if not cloud and store.get("config/settings") is None:
+        from app.store import save
+        save(store, "config/settings", Settings(generation_mode="chatgpt").model_dump())
     return Engine(store, artifacts, vault, lambda s: Workspace(s, vault), lambda s: OpenAIProvider(s, vault),
                   lambda s: CanvaProvider(s, vault, store), CloudQueue(env) if cloud else None)
 
@@ -136,7 +140,8 @@ def create_app(env=None, engine=None):
                     if origin and urlparse(origin).netloc != request.url.netloc:
                         raise HTTPException(403, "Origin không hợp lệ")
                 length = request.headers.get("content-length", "0")
-                if not length.isdigit() or int(length) > 100000:
+                limit = MAX_BYTES if path.endswith("/import-image") else 400000
+                if not length.isdigit() or int(length) > limit:
                     raise HTTPException(413, "Nội dung yêu cầu quá lớn")
             response = await call_next(request)
         except HTTPException as exc:
@@ -164,7 +169,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.1.0"}
+        return {"ok": True, "role": env.service_role, "version": "0.2.0"}
 
     @app.get("/")
     def dashboard():
@@ -177,17 +182,21 @@ def create_app(env=None, engine=None):
         # Never expose article bodies or secret values in the dashboard listing.
         result = []
         for job in jobs:
-            item = {k: v for k, v in job.items() if k not in {"document", "config"}}
+            item = {k: v for k, v in job.items() if k not in {"document", "config", "manual_plan"}}
+            item["generation_mode"] = job["config"].get("generation_mode", "api")
             item["title"] = job["document"]["title"]
             result.append(item)
         return {"jobs": result, "settings": engine.settings().model_dump(),
                 "budgets": engine.store.list("budgets"), "mode": env.app_env,
                 "automation": engine.store.get("automation/scanner") or {"status": "idle"},
                 "reviewer": request.state.reviewer, "cloud_project": env.google_cloud_project,
+                "secret_storage": "secret-manager" if env.app_env == "production" else "windows-dpapi",
                 "pilot_rows": PILOT_ROWS}
 
     @app.put("/api/settings")
     def settings(body: Settings, request: Request):
+        if env.app_env == "production" and body.generation_mode != "api":
+            raise ValueError("Chế độ ChatGPT nhận ảnh thủ công chỉ dùng trên máy local")
         request.app.state.engine.configure(body)
         return {"saved": True}
 
@@ -214,7 +223,9 @@ def create_app(env=None, engine=None):
                                "detail": f"{doc['title']}: {len(files)} file hiện có; đọc và kiểm tra quyền folder"})
         except Exception as exc:
             result.append({"service": "Google Workspace", "ok": False, "detail": type(exc).__name__})
-        for name, secret_name in [("OpenAI", settings.openai_secret), ("Canva", settings.canva_secret)]:
+        optional = ([] if settings.generation_mode == "chatgpt" else [("OpenAI", settings.openai_secret)])
+        optional += [("Canva", settings.canva_secret)] if settings.canva_enabled else []
+        for name, secret_name in optional:
             try:
                 engine.vault.read(secret_name)
                 result.append({"service": name, "ok": True,
@@ -222,6 +233,45 @@ def create_app(env=None, engine=None):
             except Exception as exc:
                 result.append({"service": name, "ok": False, "detail": "Chưa đọc được secret: " + type(exc).__name__})
         return {"checks": result, "production_verified": False}
+
+    def require_local():
+        if env.app_env != "development":
+            raise HTTPException(404)
+
+    @app.post("/api/local/articles")
+    def import_article(body: chatgpt.ArticleDraft, request: Request):
+        require_local()
+        job = chatgpt.import_article(request.app.state.engine, body)
+        return {"job_id": job["id"], "status": job["status"], "source_verified": False}
+
+    @app.get("/api/jobs/{ident}/chatgpt-prompt")
+    def chatgpt_prompt(ident: str, request: Request):
+        require_local()
+        return {"prompt": chatgpt.planning_prompt(request.app.state.engine, ident)}
+
+    @app.post("/api/jobs/{ident}/chatgpt-plan")
+    def chatgpt_plan(ident: str, body: ImagePlan, request: Request):
+        require_local()
+        job = chatgpt.accept_plan(request.app.state.engine, ident, body)
+        return {"status": job["status"]}
+
+    @app.get("/api/jobs/{ident}/images/{version_id}/chatgpt-prompt")
+    def chatgpt_image_prompt(ident: str, version_id: str, request: Request):
+        require_local()
+        return {"prompt": chatgpt.image_prompt(request.app.state.engine, ident, version_id)}
+
+    @app.post("/api/jobs/{ident}/images/{version_id}/import-image")
+    async def chatgpt_image_import(ident: str, version_id: str, request: Request):
+        require_local()
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > MAX_BYTES:
+                raise HTTPException(413, "Ảnh vượt giới hạn 32 MB")
+            raw.extend(chunk)
+        independent = request.headers.get("x-independent-image") == "1"
+        job = await asyncio.to_thread(chatgpt.import_image, request.app.state.engine, ident,
+                                      version_id, bytes(raw), independent)
+        return {"status": job["status"]}
 
     @app.post("/api/sync")
     def sync(body: SyncBody, request: Request):

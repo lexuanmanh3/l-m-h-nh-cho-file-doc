@@ -1,5 +1,72 @@
 import json
 import re
+import os
+import time
+import uuid
+from pathlib import Path
+
+
+def windows_crypt(data, decrypt=False):
+    """DPAPI CurrentUser; never persist plaintext or use machine-wide protection."""
+    if os.name != "nt":
+        raise ValueError("Kho khóa local cần Windows DPAPI; bản Cloud dùng Secret Manager")
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
+
+    buffer = ctypes.create_string_buffer(data)
+    source = Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
+    output = Blob()
+    crypt = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    fn = crypt.CryptUnprotectData if decrypt else crypt.CryptProtectData
+    fn.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p,
+                   ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    fn.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    if not fn(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(output)):
+        raise ValueError("Không mã hóa/giải mã được khóa bằng tài khoản Windows hiện tại")
+    try:
+        return ctypes.string_at(output.data, output.size)
+    finally:
+        kernel.LocalFree(output.data)
+
+
+class LocalVault:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+
+    def folder(self, name):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", name):
+            raise ValueError("Tên secret không hợp lệ")
+        folder = (self.root / name).resolve()
+        if not folder.is_relative_to(self.root):
+            raise ValueError("Đường dẫn kho khóa không hợp lệ")
+        return folder
+
+    def read(self, name):
+        versions = sorted(self.folder(name).glob("*.dpapi"))
+        if not versions:
+            raise ValueError("Chưa lưu tài khoản/khóa cho " + name)
+        return windows_crypt(versions[-1].read_bytes(), decrypt=True).decode("utf-8")
+
+    def write(self, name, value):
+        if not value or len(value.encode()) > 60000:
+            raise ValueError("Secret rỗng hoặc quá dài")
+        encrypted = windows_crypt(value.encode())
+        folder = self.folder(name)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{time.time_ns():020d}-{uuid.uuid4().hex}.dpapi"
+        # Publish only a completely written encrypted version.
+        pending = path.with_suffix(".pending")
+        with pending.open("xb") as output:
+            output.write(encrypted)
+            output.flush()
+            os.fsync(output.fileno())
+        pending.rename(path)
 
 
 class SecretVault:

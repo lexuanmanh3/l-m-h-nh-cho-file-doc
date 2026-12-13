@@ -100,7 +100,9 @@ class Engine:
             if any(f.get("appProperties", {}).get("job_id") == ident for f in files):
                 raise ValueError("Drive đã có ảnh của job này. Cần khôi phục nhật ký trước khi tạo tiếp")
             job = {"id": ident, "source": row, "document": document, "config": settings.model_dump(),
-                   "status": "planning", "slots": [], "tasks": [new_task(ident, "plan")], "charges": {},
+                   "status": "awaiting_plan" if settings.generation_mode == "chatgpt" else "planning",
+                   "slots": [], "tasks": [] if settings.generation_mode == "chatgpt" else [new_task(ident, "plan")],
+                   "charges": {},
                    "existing_files": files, "created_at": time.time(), "updated_at": time.time(), "error": ""}
             key = "jobs/" + ident
             # One active source revision per document, even when syncs race.
@@ -151,18 +153,20 @@ class Engine:
                 current.update(result, lease_until=0, finished_at=time.time())
 
         try:
-            if (settings.monthly_budget_micros <= 0 or settings.image_reserve_micros <= 0 or
+            if settings.generation_mode == "api" and (
+                    settings.monthly_budget_micros <= 0 or settings.image_reserve_micros <= 0 or
                     settings.planner_reserve_micros <= 0):
                 result.update(status="blocked", message="Cần cấu hình ngân sách và mức dự phòng API lớn hơn 0")
                 return result
             # Check access before accepting articles; secret values never enter persistent scan state.
-            for name in [settings.google_secret, settings.openai_secret] + (
+            for name in [settings.google_secret] + (
+                    [settings.openai_secret] if settings.generation_mode == "api" else []) + (
                     [settings.canva_secret] if settings.canva_enabled else []):
                 try:
                     self.vault.read(name)
                 except Exception as exc:
                     result.update(status="blocked", message="Chưa đọc được secret " + name +
-                                  "; kiểm tra cấu hình và quyền Secret Manager (" + type(exc).__name__ + ")")
+                                  "; kiểm tra tài khoản và kho khóa (" + type(exc).__name__ + ")")
                     return result
             workspace = self.workspace_factory(settings)
             _, _, rows = workspace.sheet()
@@ -379,6 +383,8 @@ class Engine:
         return {"status": self.job(ident)["status"]}
 
     def plan(self, job, task, owner, settings, update):
+        if settings.generation_mode == "chatgpt":
+            raise Conflict("Chế độ ChatGPT nhận kế hoạch từ ChatGPT; không gọi OpenAI API")
         key = f"{job['id']}/plan.json"
         receipt = self.artifacts.read(key)
         if receipt is None:
@@ -412,6 +418,8 @@ class Engine:
         if data is None:
             raw = self.artifacts.read(prefix + "/source.png")
             if raw is None:
+                if settings.generation_mode == "chatgpt":
+                    raise Conflict("Hãy tạo riêng ảnh này trong ChatGPT rồi nhập vào dashboard")
                 if task["external_pending"]:
                     raise Ambiguous("Lượt tạo ảnh trước chưa rõ kết quả; cần đối soát trước khi tạo phiên bản khác")
                 self.reserve(job["id"], task["id"], owner, settings.image_reserve_micros)
@@ -433,6 +441,17 @@ class Engine:
         if provider_receipt:
             update(lambda j: find_version(j, version["id"])[1].update(provider=json.loads(provider_receipt)))
         workspace = self.workspace_factory(settings)
+        if job.get("source_verified") is False:
+            _, _, row = workspace.find(job["source"]["doc_id"])
+            document = workspace.document(row["doc_id"])
+            if (not row["content_checked"] or row["image_checked"] or
+                    row["folder_id"] != job["source"]["folder_id"] or
+                    document["source_hash"] != job["document"]["source_hash"]):
+                raise Conflict("Bản nháp không còn khớp Sheet/Doc; cần tiếp nhận lại nguồn hiện tại")
+            files = workspace.files(row["folder_id"])
+            if any(f.get("appProperties", {}).get("job_id") == job["id"] for f in files):
+                raise Conflict("Folder đã có ảnh của job này; cần khôi phục nhật ký trước khi upload")
+            update(lambda j: j.update(source_verified=True, existing_files=files))
         latest = find_version(self.job(job["id"]), version["id"])[1]
         if not latest.get("drive_id"):
             file_id = workspace.new_file_id()
@@ -532,6 +551,8 @@ class Engine:
             if current["status"] in {"completed", "finalizing", "reopening", "archived"}:
                 raise Conflict("Bài đã khóa; mở lại bài trước khi tạo phiên bản ảnh mới")
             slot, previous = find_version(current, version_id)
+            if previous.get("import_until", 0) > time.time():
+                raise Conflict("Đang nhập ảnh; chờ hoàn tất trước khi tạo phiên bản mới")
             if len(slot["versions"]) >= 8:
                 raise Conflict("Đã có 8 phiên bản cho ảnh này; cần lưu trữ lịch sử trước khi tạo thêm")
             if slot["active"] != version_id:
@@ -544,12 +565,15 @@ class Engine:
             brief = copy.deepcopy(previous["brief"])
             if prompt:
                 brief["prompt"] = prompt
-            version = {"id": uid(), "status": "queued", "brief": brief, "approved": False,
+            manual = current["config"].get("generation_mode") == "chatgpt"
+            version = {"id": uid(), "status": "awaiting_image" if manual else "queued",
+                       "brief": brief, "approved": False,
                        "created_at": time.time(), "error": ""}
             slot["versions"].append(version)
             slot["active"] = version["id"]
-            current["tasks"].append(new_task(ident, "image", version["id"]))
-            current.update(status="processing", error="")
+            if not manual:
+                current["tasks"].append(new_task(ident, "image", version["id"]))
+            current.update(status="awaiting_image" if manual else "processing", error="")
         self.change(ident, regenerate)
         self.dispatch()
         return self.job(ident)

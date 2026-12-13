@@ -35,6 +35,7 @@ class Settings(BaseModel):
     spreadsheet_id: str = "1vPU6I25KfRhEedF9fBTmu6-BoCifVEqgrTcIqJrALSg"
     sheet_name: str = "key blog"
     max_rows: int = Field(default=1200, ge=2, le=5000)
+    generation_mode: Literal["api", "chatgpt"] = "api"
     image_model: str = "gpt-image-2.6-flare"
     image_size: str = "1536x864"
     image_quality: Literal["low", "medium", "high"] = "medium"
