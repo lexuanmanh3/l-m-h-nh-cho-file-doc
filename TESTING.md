@@ -12,7 +12,7 @@ Trạng thái ngày 13/12/2026: **chưa xác nhận production**.
 - Chạy FastAPI local tại 127.0.0.1:8787, mở dashboard trong Chrome, kiểm tra chuyển màn hình, lưu cấu hình và thông báo thiếu quyền/secret. Không thấy lỗi JavaScript trong lượt kiểm tra này.
 - CI GitHub trên Linux đã cài dependencies, chạy lint/tests/Bash và build Docker thành công. Kiểm tra startup container được bổ sung vào workflow; xem kết quả run của commit hiện tại trước khi nghiệm thu.
 - `scripts.preflight` xác nhận chưa có ADC hoặc secret dùng được của ứng dụng trong môi trường hiện tại.
-- Bổ sung 12 kiểm thử cho chế độ tự quét: mặc định tắt, thiếu ngân sách/secret, lọc trạng thái bài, phạm vi thử/toàn bộ, chống trùng, cursor, lỗi từng dòng, lease đồng thời, scheduler và local worker. Lượt local sau thay đổi đạt 40/40 ca; API thật vẫn chưa được cấu hình.
+- Bổ sung kiểm thử cho chế độ tự quét: mặc định tắt, thiếu ngân sách/secret, lọc trạng thái bài, phạm vi thử/toàn bộ, chống trùng, cursor, lỗi từng dòng, lease đồng thời, scheduler và local worker. Có kiểm thử một ô Link Doc lỗi không chặn bài tiếp theo. Lượt local sau thay đổi đạt 41/41 ca; API thật vẫn chưa được cấu hình.
 
 ## Chưa thực hiện
 

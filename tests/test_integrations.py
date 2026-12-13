@@ -5,11 +5,12 @@ import json
 import httpx
 import pytest
 from PIL import Image
+from types import SimpleNamespace
 
 from app.config import Settings
 from app.media import LocalArtifacts, validate, webp
 from app.providers import Ambiguous, OpenAIProvider, SafeRetry
-from app.workspace import cell_url, document_text, resource_id
+from app.workspace import Workspace, cell_url, document_text, resource_id
 from conftest import FakeVault, png
 
 
@@ -32,6 +33,35 @@ def test_docs_nested_tabs_and_tables():
                  "childTabs": [{"documentTab": {"body": {"content": [{"table": {"tableRows": [
                      {"tableCells": [{"content": [paragraph("Trong bảng")]}]}]}}]}}}]}]}
     assert document_text(document)["text"] == "Đầu bài\nTrong bảng"
+
+
+def test_bad_link_cell_is_recorded_per_row_without_blocking_next_article():
+    headers = ["Keywords", "Link Doc", "Hình", "Check Content", "Check hình", "SL Ảnh"]
+    doc = "https://docs.google.com/document/d/doc-id/edit"
+    folder = "https://drive.google.com/drive/folders/folder-id"
+    bad_doc = {"hyperlink": doc, "chipRuns": [{"chip": {"richLinkProperties": {"uri": doc + "2"}}}]}
+    approved = {"userEnteredValue": {"boolValue": True}}
+    metadata = {"sheets": [{"properties": {"title": "key blog", "sheetId": 1,
+                                            "gridProperties": {"rowCount": 3, "columnCount": 6}}}]}
+    grid = {"sheets": [{"data": [{"rowData": [
+        {"values": [{"formattedValue": h} for h in headers]},
+        {"values": [{"formattedValue": "Bài lỗi"}, bad_doc, {"hyperlink": folder}, approved]},
+        {"values": [{"formattedValue": "Bài đúng"}, {"hyperlink": doc}, {"hyperlink": folder}, approved]}
+    ]}]}]}
+
+    class API:
+        def spreadsheets(self):
+            return self
+
+        def get(self, **kwargs):
+            payload = grid if "ranges" in kwargs else metadata
+            return SimpleNamespace(execute=lambda **kwargs: payload)
+    workspace = Workspace(Settings(), FakeVault())
+    workspace.api = lambda *args: API()
+    _, _, rows = workspace.sheet()
+    assert rows[0]["error"]
+    assert rows[1]["doc_id"] == "doc-id"
+    assert rows[1]["error"] is None
 
 
 def test_webp_full_image_and_no_overwrite(tmp_path):

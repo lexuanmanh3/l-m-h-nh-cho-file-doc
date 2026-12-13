@@ -130,10 +130,11 @@ class Workspace:
                 i = header.get(normalize(name), -1)
                 return cells[i] if 0 <= i < len(cells) else {}
 
-            doc_link = cell_url(cell("Link Doc"))
-            if not doc_link:
-                continue
+            doc_link = ""
             try:
+                doc_link = cell_url(cell("Link Doc"))
+                if not doc_link:
+                    continue
                 doc_id = resource_id(doc_link, "doc")
                 folder_link = cell_url(cell("Hình"))
                 folder_id = resource_id(folder_link, "folder")
