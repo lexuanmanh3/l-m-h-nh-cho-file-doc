@@ -15,6 +15,7 @@ Repository ban đầu trống; mã nguồn được xây dựng mới theo yêu 
 - Pillow mã hóa WebP với `quality=95`, kích thước 1200 × 675 px. Trường `encoder_quality` ghi lại cấu hình mã hóa; không dùng nó để suy đoán chất lượng của file cũ.
 - Upload vào folder thực tế trong cột Hình. Dùng Drive file ID cấp trước, tên file có version ID, kiểm tra lại bytes, checksum, MIME và folder sau upload. Không dùng `files.update` hoặc `files.delete` cho ảnh.
 - Giữ phiên bản ảnh cũ, preview, ALT, lý do tạo ảnh, prompt, lịch sử duyệt, nhật ký tác vụ và sổ dự phòng API.
+- Có chế độ tự quét Sheet: nhận bài đã Check Content, chưa Check hình, tự đọc Doc và đưa vào pipeline tạo ảnh. Mặc định tắt; phạm vi ban đầu chỉ gồm 4 dòng chạy thử. Không tự duyệt ảnh.
 - Tạo thiết kế Canva riêng cho từng ảnh khi bật Canva. Không sửa một thiết kế chung hoặc thêm trang vào design có sẵn.
 - Chỉ ghi boolean `TRUE` vào Check hình và cập nhật SL Ảnh sau khi toàn bộ phiên bản đang chọn đã được người dùng duyệt, file trên Drive đã được kiểm tra lại và nguồn Doc/folder vẫn khớp.
 
@@ -30,6 +31,8 @@ Copy-Item .env.example .env
 ```
 
 Mở http://127.0.0.1:8787. Local dùng SQLite và ổ đĩa cho tiến độ/ảnh; secret vẫn phải đi qua Secret Manager. Không đưa chế độ development lên Internet. Production khởi động thất bại nếu thiếu các tham số Cloud bắt buộc.
+
+Khi bật chế độ tự động, bản local có vòng xử lý nền trong tiến trình FastAPI: quét khoảng mỗi 5 phút và lần lượt chạy tác vụ đang chờ, không cần bấm từng tác vụ. Phải giữ ứng dụng local chạy; khi tắt máy nó sẽ dừng. Bản Cloud dùng Cloud Scheduler/Cloud Tasks, không phụ thuộc vòng nền của web container.
 
 Trong Cấu hình & API có thể đổi Spreadsheet ID, tên tab, phạm vi quét, model, chất lượng tạo, giới hạn ảnh, ngân sách và tên secret. Giá trị bí mật nhập qua dashboard được thêm trực tiếp thành phiên bản Secret Manager; không trả lại giá trị cho trình duyệt, lưu trong localStorage hoặc commit vào Git.
 
@@ -71,11 +74,21 @@ Firestore transaction đặt chỗ ngân sách trước khi gửi API. Việc gi
 - Timeout, mất kết nối hoặc HTTP 5xx sau POST: đánh dấu `needs_reconcile`; giữ dự phòng và không tự tạo lại. Quản trị viên đối soát request, usage và Cloud Tasks trước khi quyết định tạo phiên bản mới có phí.
 - Worker chết sau khi đã lưu ảnh nguồn: có thể phục hồi từ ảnh nguồn mà không gọi lại Image API.
 - Lỗi Google/Drive đã biết kết quả: nút Thử lại tạo một task mới và dùng lại artifact/file ID đã lưu; không tạo ảnh AI lần nữa nếu đã có artifact.
-- Outbox tồn tại cùng job trước khi gửi Cloud Tasks. Scheduler gửi lại các outbox pending mỗi 5 phút. Tác vụ cạn retry hoặc mất lease được phục hồi thủ công bằng dashboard; không đoán kết quả của lượt trả phí.
+- Outbox tồn tại cùng job trước khi gửi Cloud Tasks. Scheduler quét bài mới khi được bật và gửi lại các outbox pending mỗi 5 phút. Quét có lease để tránh hai worker nhận cùng lượt, cursor để tiếp tục theo lô và nhật ký lỗi từng dòng. Tác vụ cạn retry hoặc mất lease được phục hồi thủ công bằng dashboard; không đoán kết quả của lượt trả phí.
+
+## Bật chế độ tự động
+
+1. Cấu hình Google OAuth, OpenAI secret và ngân sách trước. Nếu chưa có tài khoản Cloud/OpenAI, xem [SETUP.md](SETUP.md).
+2. Trong Cấu hình & API, chọn **Tự quét bài đã Check Content, chưa Check hình, rồi tạo ảnh**. Giữ phạm vi **Chỉ 4 bài chạy thử** cho lần đầu; sau khi nghiệm thu mới đổi sang tất cả bài đủ điều kiện.
+3. Lưu cấu hình, chọn **Quét Sheet ngay** hoặc chờ lượt quét. Dashboard hiển thị trạng thái, thời điểm, số bài nhận và lỗi. Chưa đủ secret/ngân sách thì quét bị chặn trước khi nhận bài hoặc gọi API trả phí.
+4. Ứng dụng tự đọc từng Doc, phân tích số lượng ảnh, tạo từng ảnh riêng, xuất WebP và upload vào đúng folder. Bài đã có trong tiến độ sẽ được bỏ qua, kể cả bài đang lỗi để tránh tự tạo lại và mất phí trùng.
+5. Duyệt ảnh trong dashboard. Chỉ sau khi mọi ảnh đang chọn đã được duyệt và kiểm tra lại, Check hình mới được tích. Chế độ tự động không tự tích Check Content hoặc tự đánh giá chất lượng bài thay người biên tập.
+
+Mỗi lượt nhận tối đa 1–5 bài theo cấu hình. Phạm vi toàn bộ vẫn giới hạn bởi dòng cuối cần quét. Nếu Doc đã đổi nội dung trong một job hiện có, cần dùng thao tác lưu trữ/mở lại theo hướng dẫn thay vì tự ghi đè bản đã duyệt.
 
 ## Triển khai Google Cloud Run
 
-Hai dịch vụ dùng cùng image: web qua IAP và worker riêng qua IAM/OIDC. Firestore giữ trạng thái; GCS private giữ artifact không ghi đè; Cloud Tasks thực hiện tác vụ từng ảnh. Runtime không được cấp quyền xóa object hoặc sửa/xóa ảnh Drive qua mã ứng dụng. Scheduler chỉ phục hồi outbox, không tự duyệt ảnh.
+Hai dịch vụ dùng cùng image: web qua IAP và worker riêng qua IAM/OIDC. Firestore giữ trạng thái; GCS private giữ artifact không ghi đè; Cloud Tasks thực hiện tác vụ từng ảnh. Runtime không được cấp quyền xóa object hoặc sửa/xóa ảnh Drive qua mã ứng dụng. Scheduler gọi worker để quét bài khi được bật và phục hồi outbox; không tự duyệt ảnh.
 
 Trong Google Cloud Shell, đăng nhập tài khoản có quyền triển khai và bật billing. Chạy:
 

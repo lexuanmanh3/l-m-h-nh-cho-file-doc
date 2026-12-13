@@ -74,6 +74,7 @@ gcloud run services add-iam-policy-binding "$WEB" --region="$REGION" \
   --member="serviceAccount:service-$PROJECT_NUMBER@gcp-sa-iap.iam.gserviceaccount.com" --role=roles/run.invoker --quiet >/dev/null
 gcloud iap web add-iam-policy-binding --member="user:$ADMIN_EMAIL" --role=roles/iap.httpsResourceAccessor \
   --region="$REGION" --resource-type=cloud-run --service="$WEB" --quiet >/dev/null
+# Worker tick discovers new articles only when enabled, and always recovers pending outbox tasks.
 SCHEDULER_ARGS=(--location="$REGION" --schedule='*/5 * * * *' --time-zone=Asia/Bangkok \
   --uri="$WORKER_URL/worker/dispatch" --http-method=POST --oidc-service-account-email="$TASK_SA" \
   --oidc-token-audience="$WORKER_URL" --message-body='{}')

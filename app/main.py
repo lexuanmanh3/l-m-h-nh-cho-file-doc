@@ -1,4 +1,6 @@
 import logging
+import asyncio
+from contextlib import suppress
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -96,10 +98,24 @@ class RecoveryBody(StrictBody):
 def create_app(env=None, engine=None):
     env = env or Environment()
 
+    async def local_automation(app):
+        while True:
+            try:
+                await asyncio.to_thread(app.state.engine.run_local_once)
+            except Exception as exc:
+                log.warning("local_automation error_type=%s", type(exc).__name__)
+            await asyncio.sleep(5)
+
     @asynccontextmanager
     async def lifespan(app):
         app.state.engine = engine or services(env)
+        background = (asyncio.create_task(local_automation(app))
+                      if env.app_env == "development" and engine is None else None)
         yield
+        if background:
+            background.cancel()
+            with suppress(asyncio.CancelledError):
+                await background
 
     app = FastAPI(title="SnapSave AI Image Automation", docs_url=None, redoc_url=None,
                   openapi_url=None, lifespan=lifespan)
@@ -166,6 +182,7 @@ def create_app(env=None, engine=None):
             result.append(item)
         return {"jobs": result, "settings": engine.settings().model_dump(),
                 "budgets": engine.store.list("budgets"), "mode": env.app_env,
+                "automation": engine.store.get("automation/scanner") or {"status": "idle"},
                 "reviewer": request.state.reviewer, "cloud_project": env.google_cloud_project,
                 "pilot_rows": PILOT_ROWS}
 
@@ -216,6 +233,13 @@ def create_app(env=None, engine=None):
     def dispatch(request: Request):
         request.app.state.engine.dispatch()
         return {"dispatched": True}
+
+    @app.post("/api/automation/scan")
+    def automation_scan(request: Request):
+        engine = request.app.state.engine
+        result = engine.scan(force=True)
+        engine.dispatch()
+        return result
 
     @app.get("/api/jobs/{ident}/images/{version_id}")
     def image(ident: str, version_id: str, request: Request):
@@ -281,8 +305,7 @@ def create_app(env=None, engine=None):
 
     @app.post("/worker/dispatch")
     def worker_dispatch(request: Request):
-        request.app.state.engine.dispatch()
-        return {"dispatched": True}
+        return {"dispatched": True, "scan": request.app.state.engine.tick()}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

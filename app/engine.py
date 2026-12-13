@@ -71,10 +71,12 @@ class Engine:
             return result
         return self.store.atomic([key], update)
 
-    def sync(self, rows):
-        settings = self.settings()
+    def sync(self, rows, *, _source_rows=None, _settings=None, _dispatch=True):
+        settings = _settings or self.settings()
         workspace = self.workspace_factory(settings)
-        _, _, source_rows = workspace.sheet()
+        source_rows = _source_rows
+        if source_rows is None:
+            _, _, source_rows = workspace.sheet()
         selected = [row for row in source_rows if row["row"] in rows]
         if len(selected) != len(set(rows)):
             raise ValueError("Có dòng chưa có Link Doc hoặc vượt phạm vi quét")
@@ -114,8 +116,125 @@ class Engine:
                 values[source_key] = {"job_id": job["id"]}
                 return job
             results.append(self.store.atomic([key, source_key], create))
-        self.dispatch()
+        if _dispatch:
+            self.dispatch()
         return results
+
+    def scan(self, force=False):
+        """Discover approved articles. No paid calls and no automatic image approvals here."""
+        from app.config import PILOT_ROWS
+        settings = self.settings()
+        key, owner, started = "automation/scanner", uid(), time.time()
+        if not settings.auto_scan_enabled:
+            return {"status": "disabled", "received": [], "errors": []}
+
+        def claim(values):
+            current = values[key] or {}
+            if current.get("lease_until", 0) > started:
+                return None
+            if not force and current.get("next_scan_at", 0) > started:
+                return None
+            scope = [settings.spreadsheet_id, settings.sheet_name, settings.auto_scan_scope]
+            cursor = current.get("cursor", 0) if current.get("scope") == scope else 0
+            values[key] = {"status": "running", "scope": scope, "owner": owner,
+                           "lease_until": started + 1250, "started_at": started,
+                           "next_scan_at": started + 300, "cursor": cursor, "received": [], "errors": []}
+            return cursor
+        cursor = self.store.atomic([key], claim)
+        if cursor is None:
+            return {"status": "waiting", "received": [], "errors": []}
+        result = {"status": "success", "received": [], "errors": [], "cursor": cursor, "eligible": 0}
+
+        def finish(values):
+            current = values[key]
+            if current and current.get("owner") == owner:
+                current.update(result, lease_until=0, finished_at=time.time())
+
+        try:
+            if (settings.monthly_budget_micros <= 0 or settings.image_reserve_micros <= 0 or
+                    settings.planner_reserve_micros <= 0):
+                result.update(status="blocked", message="Cần cấu hình ngân sách và mức dự phòng API lớn hơn 0")
+                return result
+            # Check access before accepting articles; secret values never enter persistent scan state.
+            for name in [settings.google_secret, settings.openai_secret] + (
+                    [settings.canva_secret] if settings.canva_enabled else []):
+                try:
+                    self.vault.read(name)
+                except Exception as exc:
+                    result.update(status="blocked", message="Chưa đọc được secret " + name +
+                                  "; kiểm tra cấu hình và quyền Secret Manager (" + type(exc).__name__ + ")")
+                    return result
+            workspace = self.workspace_factory(settings)
+            _, _, rows = workspace.sheet()
+            candidates = []
+            seen = set()
+            for row in sorted(rows, key=lambda r: r["row"]):
+                if settings.auto_scan_scope == "pilot" and row["row"] not in PILOT_ROWS:
+                    continue
+                if not row.get("content_checked") or row.get("image_checked"):
+                    continue
+                if row.get("error") or not row.get("doc_id") or not row.get("folder_id"):
+                    result["errors"].append({"row": row["row"], "message": "Link Doc hoặc folder chưa hợp lệ"})
+                    continue
+                if row["doc_id"] in seen:
+                    result["errors"].append({"row": row["row"], "message": "Doc xuất hiện nhiều lần trong Sheet"})
+                    candidates = [r for r in candidates if r["doc_id"] != row["doc_id"]]
+                    continue
+                seen.add(row["doc_id"])
+                source_key = "sources/" + digest((settings.spreadsheet_id + row["doc_id"]).encode())
+                source = self.store.get(source_key)
+                if source and source.get("job_id"):
+                    # Keep failed/ambiguous/completed source revisions for explicit operator recovery.
+                    continue
+                candidates.append(row)
+            result["eligible"] = len(candidates)
+            candidates = ([r for r in candidates if r["row"] > cursor] +
+                          [r for r in candidates if r["row"] <= cursor])
+            for row in candidates[:settings.auto_scan_batch_size]:
+                if not self.settings().auto_scan_enabled:
+                    result["status"] = "stopped"
+                    break
+                state = self.store.get(key)
+                if not state or state.get("owner") != owner or state.get("lease_until", 0) <= time.time():
+                    raise Conflict("Đã mất lease quét Sheet; lần chạy sau sẽ tiếp tục")
+                result["cursor"] = row["row"]
+                try:
+                    job = self.sync([row["row"]], _source_rows=rows, _settings=settings, _dispatch=False)[0]
+                    result["received"].append({"row": row["row"], "job_id": job["id"]})
+                except Exception as exc:
+                    message = str(exc) if isinstance(exc, ValueError) else "Lỗi " + type(exc).__name__
+                    result["errors"].append({"row": row["row"], "message": message})
+            if result["errors"]:
+                result["status"] = "partial" if result["received"] else "needs_attention"
+            result["errors"] = result["errors"][:20]
+        except Exception as exc:
+            result.update(status="failed", message="Không quét được Google Sheet (" + type(exc).__name__ + ")")
+        finally:
+            self.store.atomic([key], finish)
+        return result
+
+    def tick(self):
+        result = self.scan()
+        self.dispatch()
+        return result
+
+    def run_local_once(self):
+        if not self.settings().auto_scan_enabled:
+            return {"status": "disabled"}
+        self.scan()
+        scanner = self.store.get("automation/scanner") or {}
+        if scanner.get("status") in {"blocked", "failed"}:
+            return {"status": scanner["status"], "message": scanner.get("message", "")}
+        # Re-read the switch after scanning in case the operator disabled it during I/O.
+        if not self.settings().auto_scan_enabled:
+            return {"status": "disabled"}
+        for job in self.store.list("jobs"):
+            if job["status"] == "archived":
+                continue
+            for task in job["tasks"]:
+                if task["status"] in {"pending", "submitted"}:
+                    return self.run(job["id"], task["id"])
+        return {"status": "idle"}
 
     def dispatch(self):
         if not self.queue:
