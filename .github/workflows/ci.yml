@@ -19,6 +19,6 @@ jobs:
       - name: Container startup and health
         run: |
           docker run -d --name image-smoke -p 127.0.0.1:8787:8080 snapsave-image:test
-          curl --fail --retry 15 --retry-delay 2 --retry-connrefused http://127.0.0.1:8787/healthz
-          curl --fail http://127.0.0.1:8787/api/state
-          docker stop image-smoke
+          trap 'docker logs image-smoke; docker stop image-smoke' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-delay 2 --retry-max-time 60 --retry-all-errors http://127.0.0.1:8787/healthz
+          curl --fail --silent --show-error http://127.0.0.1:8787/api/state
