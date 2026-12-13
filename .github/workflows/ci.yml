@@ -16,3 +16,9 @@ jobs:
       - run: pytest -q --cov=app --cov-report=term-missing
       - run: bash -n deploy/cloudrun.sh
       - run: docker build -t snapsave-image:test .
+      - name: Container startup and health
+        run: |
+          docker run -d --name image-smoke -p 127.0.0.1:8787:8080 snapsave-image:test
+          curl --fail --retry 15 --retry-delay 2 --retry-connrefused http://127.0.0.1:8787/healthz
+          curl --fail http://127.0.0.1:8787/api/state
+          docker stop image-smoke

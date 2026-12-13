@@ -10,6 +10,7 @@ Trạng thái ngày 13/12/2026: **chưa xác nhận production**.
 - Chạy `ruff` và kiểm tra cú pháp JavaScript.
 - Lượt kiểm tra local cuối trước khi upload: `28 passed`, tổng coverage 67%, lint đạt; cú pháp Bash/JavaScript đạt. Có một cảnh báo deprecation từ Starlette TestClient sử dụng httpx; không có test lỗi. Chưa đo coverage bằng API Cloud thật.
 - Chạy FastAPI local tại 127.0.0.1:8787, mở dashboard trong Chrome, kiểm tra chuyển màn hình, lưu cấu hình và thông báo thiếu quyền/secret. Không thấy lỗi JavaScript trong lượt kiểm tra này.
+- CI GitHub trên Linux đã cài dependencies, chạy lint/tests/Bash và build Docker thành công. Kiểm tra startup container được bổ sung vào workflow; xem kết quả run của commit hiện tại trước khi nghiệm thu.
 - `scripts.preflight` xác nhận chưa có ADC hoặc secret dùng được của ứng dụng trong môi trường hiện tại.
 
 ## Chưa thực hiện
@@ -21,7 +22,7 @@ Trạng thái ngày 13/12/2026: **chưa xác nhận production**.
 | Canva upload asset và tạo design thật | Chờ Canva OAuth của integration |
 | Upload WebP thật rồi đọc lại/duyệt trên 4 folder | Chờ pipeline API thực tế |
 | Firestore transaction, GCS precondition, Cloud Tasks/OIDC trên Cloud | Chờ Google Cloud ADC và project đã xác định |
-| IAP, container build và triển khai Cloud Run | Chờ môi trường Cloud; Docker daemon local chưa chạy |
+| IAP và triển khai Cloud Run | Chờ môi trường Cloud; Docker daemon local chưa chạy, build Docker đã được CI Linux kiểm tra |
 
 Các lớp FakeWorkspace, FakeAI và FakeCanva trong tests chỉ mô phỏng. Test sử dụng 4 số dòng không đồng nghĩa đã tạo ảnh thật cho 4 bài. Không dùng báo cáo test giả lập để tích Check hình hoặc tuyên bố production thành công.
 
