@@ -1,0 +1,1 @@
+"""SnapSave Image Automation."""

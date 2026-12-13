@@ -1,0 +1,541 @@
+import copy
+import json
+import time
+import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from app.config import Settings
+from app.media import digest, validate, webp
+from app.providers import Ambiguous, ProviderRejected, SafeRetry
+from app.store import save
+from app.workspace import job_id
+
+
+class Conflict(ValueError):
+    pass
+
+
+def uid():
+    return uuid.uuid4().hex
+
+
+def new_task(job_id_value, kind, version_id=None):
+    return {"id": uid(), "job_id": job_id_value, "kind": kind, "version_id": version_id,
+            "status": "pending", "attempts": 0, "lease_until": 0, "external_pending": ""}
+
+
+def find_version(job, version_id):
+    for slot in job["slots"]:
+        for version in slot["versions"]:
+            if version["id"] == version_id:
+                return slot, version
+    raise ValueError("Không tìm thấy phiên bản ảnh")
+
+
+def active_versions(job):
+    return [next(v for v in slot["versions"] if v["id"] == slot["active"]) for slot in job["slots"]]
+
+
+class Engine:
+    def __init__(self, store, artifacts, vault, workspace_factory, openai_factory, canva_factory, queue=None):
+        self.store, self.artifacts, self.vault = store, artifacts, vault
+        self.workspace_factory, self.openai_factory, self.canva_factory = workspace_factory, openai_factory, canva_factory
+        self.queue = queue
+
+    def settings(self):
+        return Settings.model_validate(self.store.get("config/settings") or {})
+
+    def configure(self, settings):
+        save(self.store, "config/settings", settings.model_dump())
+
+    def job(self, ident):
+        job = self.store.get("jobs/" + ident)
+        if job is None:
+            raise ValueError("Không tìm thấy bài")
+        return job
+
+    def change(self, ident, fn, task_id=None, owner=None):
+        key = "jobs/" + ident
+
+        def update(values):
+            job = values[key]
+            if not job:
+                raise ValueError("Không tìm thấy bài")
+            if task_id:
+                task = next(t for t in job["tasks"] if t["id"] == task_id)
+                if task.get("owner") != owner:
+                    raise Conflict("Worker đã mất quyền xử lý tác vụ")
+            result = fn(job)
+            job["updated_at"] = time.time()
+            return result
+        return self.store.atomic([key], update)
+
+    def sync(self, rows):
+        settings = self.settings()
+        workspace = self.workspace_factory(settings)
+        _, _, source_rows = workspace.sheet()
+        selected = [row for row in source_rows if row["row"] in rows]
+        if len(selected) != len(set(rows)):
+            raise ValueError("Có dòng chưa có Link Doc hoặc vượt phạm vi quét")
+        if len({row["doc_id"] for row in selected}) != len(selected):
+            raise ValueError("Danh sách có Google Doc trùng nhau")
+        results = []
+        for row in selected:
+            if row.get("error"):
+                raise ValueError(row["error"])
+            if not row["content_checked"]:
+                raise ValueError(f"Dòng {row['row']} chưa duyệt nội dung")
+            document = workspace.document(row["doc_id"])
+            ident = job_id(settings.spreadsheet_id, row["doc_id"], document["source_hash"])
+            existing = self.store.get("jobs/" + ident)
+            if existing:
+                results.append(existing)
+                continue
+            if row["image_checked"]:
+                raise ValueError(f"Dòng {row['row']} đã Check hình; không tự tạo lại")
+            files = workspace.files(row["folder_id"])
+            if any(f.get("appProperties", {}).get("job_id") == ident for f in files):
+                raise ValueError("Drive đã có ảnh của job này. Cần khôi phục nhật ký trước khi tạo tiếp")
+            job = {"id": ident, "source": row, "document": document, "config": settings.model_dump(),
+                   "status": "planning", "slots": [], "tasks": [new_task(ident, "plan")], "charges": {},
+                   "existing_files": files, "created_at": time.time(), "updated_at": time.time(), "error": ""}
+            key = "jobs/" + ident
+            # One active source revision per document, even when syncs race.
+            source_key = "sources/" + digest((settings.spreadsheet_id + row["doc_id"]).encode())
+
+            def create(values, job=job, key=key, source_key=source_key):
+                if values[key]:
+                    return values[key]
+                previous = values[source_key]
+                if previous and previous.get("job_id") and previous["job_id"] != job["id"]:
+                    raise Conflict("Doc đã có một job với nội dung khác. Cần lưu trữ job cũ trước khi tạo lại")
+                values[key] = job
+                values[source_key] = {"job_id": job["id"]}
+                return job
+            results.append(self.store.atomic([key, source_key], create))
+        self.dispatch()
+        return results
+
+    def dispatch(self):
+        if not self.queue:
+            return
+        for job in self.store.list("jobs"):
+            if job["status"] == "archived":
+                continue
+            for task in job["tasks"]:
+                if task["status"] == "pending":
+                    self.queue.submit(task)
+
+                    def submitted(current, ident=task["id"]):
+                        item = next(t for t in current["tasks"] if t["id"] == ident)
+                        if item["status"] == "pending":
+                            item["status"] = "submitted"
+                    self.change(job["id"], submitted)
+
+    def reserve(self, ident, task_id, owner, amount):
+        if amount <= 0:
+            raise ProviderRejected("Chưa cấu hình mức dự phòng chi phí cho lượt gọi API")
+        month = datetime.now(ZoneInfo("Asia/Bangkok")).strftime("%Y-%m")
+        key, budget_key = "jobs/" + ident, "budgets/" + month
+
+        def reserve(values):
+            job = values[key]
+            task = next(t for t in job["tasks"] if t["id"] == task_id)
+            if task.get("owner") != owner:
+                raise Conflict("Worker đã mất lease")
+            if task_id in job["charges"]:
+                return
+            budget = values[budget_key] or {"month": month, "reserved_micros": 0, "requests": 0}
+            # Use the latest cap, including reductions made while jobs are queued.
+            current = values["config/settings"] or {}
+            cap = min(job["config"]["monthly_budget_micros"], current.get("monthly_budget_micros", 0))
+            if budget["reserved_micros"] + amount > cap:
+                raise ProviderRejected("Đã chạm ngân sách tháng; tác vụ dừng trước khi gọi API")
+            budget["reserved_micros"] += amount
+            budget["requests"] += 1
+            values[budget_key] = budget
+            job["charges"][task_id] = {"month": month, "reserved_micros": amount,
+                                       "kind": task["kind"], "created_at": time.time()}
+            task["external_pending"] = "openai"
+        self.store.atomic([key, budget_key, "config/settings"], reserve)
+
+    def release_rejected(self, ident, task_id, owner):
+        job = self.job(ident)
+        charge = job["charges"].get(task_id)
+        if not charge:
+            return
+        key, budget_key = "jobs/" + ident, "budgets/" + charge["month"]
+
+        def release(values):
+            current = values[key]
+            task = next(t for t in current["tasks"] if t["id"] == task_id)
+            if task.get("owner") != owner:
+                raise Conflict("Worker đã mất lease")
+            entry = current["charges"].pop(task_id, None)
+            if entry:
+                values[budget_key]["reserved_micros"] -= entry["reserved_micros"]
+                values[budget_key]["requests"] -= 1
+            task["external_pending"] = ""
+        self.store.atomic([key, budget_key], release)
+
+    def run(self, ident, task_id):
+        owner, now = uid(), time.time()
+
+        def claim(job):
+            task = next((t for t in job["tasks"] if t["id"] == task_id), None)
+            if not task:
+                raise ValueError("Tác vụ không thuộc bài này")
+            if job["status"] == "archived" or task["status"] in {"done", "failed", "needs_reconcile"}:
+                return None
+            if task.get("lease_until", 0) > now:
+                raise SafeRetry("Tác vụ đang được worker khác xử lý")
+            if any(other["id"] != task_id and other.get("lease_until", 0) > now and
+                   ((task.get("version_id") and other.get("version_id") == task["version_id"]) or
+                    (task["kind"] == "plan" and other["kind"] == "plan")) for other in job["tasks"]):
+                raise SafeRetry("Phiên bản này đang được tác vụ khác xử lý")
+            if task["attempts"] >= 8:
+                task["status"] = "needs_reconcile" if task["external_pending"] else "failed"
+                job["error"] = "Đã hết số lần thử. Kiểm tra và thử lại thủ công"
+                return None
+            task.update({"owner": owner, "lease_until": now + 1250, "status": "running",
+                         "attempts": task["attempts"] + 1})
+            return copy.deepcopy(task)
+        task = self.change(ident, claim)
+        if not task:
+            self.dispatch()
+            return {"status": "already_handled"}
+
+        def update(fn):
+            return self.change(ident, fn, task_id, owner)
+
+        try:
+            job = self.job(ident)
+            settings = Settings.model_validate(job["config"])
+            if task["kind"] == "plan":
+                self.plan(job, task, owner, settings, update)
+            elif task["kind"] == "image":
+                self.image(job, task, owner, settings, update)
+            elif task["kind"] == "finalize":
+                self.finalize(job, settings)
+                update(lambda j: j.update(status="completed", completed_at=time.time(), error=""))
+            else:
+                raise ValueError("Loại tác vụ không hợp lệ")
+
+            def finish(current):
+                item = next(t for t in current["tasks"] if t["id"] == task_id)
+                item.update(status="done", lease_until=0, external_pending="")
+            update(finish)
+        except SafeRetry as exc:
+            retry_message = str(exc)
+            if self.job(ident)["tasks"]:
+                current = next(t for t in self.job(ident)["tasks"] if t["id"] == task_id)
+                if current.get("external_pending") == "openai":
+                    self.release_rejected(ident, task_id, owner)
+
+            def pending(current):
+                item = next(t for t in current["tasks"] if t["id"] == task_id)
+                item.update(status="submitted", lease_until=0, external_pending="", error=retry_message)
+            update(pending)
+            raise
+        except Exception as exc:
+            uncertain = isinstance(exc, Ambiguous)
+            current_task = next(t for t in self.job(ident)["tasks"] if t["id"] == task_id)
+            uncertain = uncertain or bool(current_task.get("external_pending"))
+            if isinstance(exc, (ValueError, ProviderRejected, Ambiguous)):
+                message = str(exc)
+            else:
+                # Never expose provider response bodies, request headers, credentials or traces to clients.
+                message = f"Lỗi {type(exc).__name__}; kiểm tra quyền, cấu hình và nhật ký hệ thống"
+
+            def failed(current):
+                item = next(t for t in current["tasks"] if t["id"] == task_id)
+                item.update(status="needs_reconcile" if uncertain else "failed", lease_until=0, error=message)
+                current.update(status="needs_attention", error=message)
+                if task.get("version_id"):
+                    _, version = find_version(current, task["version_id"])
+                    version.update(status=item["status"], error=message)
+            update(failed)
+        self.dispatch()
+        return {"status": self.job(ident)["status"]}
+
+    def plan(self, job, task, owner, settings, update):
+        key = f"{job['id']}/plan.json"
+        receipt = self.artifacts.read(key)
+        if receipt is None:
+            if task["external_pending"]:
+                raise Ambiguous("Lượt phân tích trước chưa rõ kết quả; cần đối soát")
+            self.reserve(job["id"], task["id"], owner, settings.planner_reserve_micros)
+            images, meta = self.openai_factory(settings).plan(job["document"])
+            receipt = json.dumps({"images": images, "provider": meta}, ensure_ascii=False).encode()
+            self.artifacts.write(key, receipt, "application/json")
+        plan = json.loads(receipt)
+
+        def planned(current):
+            item = next(t for t in current["tasks"] if t["id"] == task["id"])
+            item["external_pending"] = ""
+            if current["slots"]:
+                return
+            for brief in plan["images"]:
+                version = {"id": uid(), "status": "queued", "created_at": time.time(), "brief": brief,
+                           "approved": False, "error": ""}
+                current["slots"].append({"id": uid(), "active": version["id"], "versions": [version]})
+                current["tasks"].append(new_task(current["id"], "image", version["id"]))
+            current.update(status="processing", planner=plan["provider"], error="")
+        update(planned)
+
+    def image(self, job, task, owner, settings, update):
+        slot, version = find_version(job, task["version_id"])
+        if slot["active"] != version["id"]:
+            return
+        prefix = f"{job['id']}/{version['id']}"
+        data = self.artifacts.read(prefix + "/image.webp")
+        if data is None:
+            raw = self.artifacts.read(prefix + "/source.png")
+            if raw is None:
+                if task["external_pending"]:
+                    raise Ambiguous("Lượt tạo ảnh trước chưa rõ kết quả; cần đối soát trước khi tạo phiên bản khác")
+                self.reserve(job["id"], task["id"], owner, settings.image_reserve_micros)
+                raw, meta = self.openai_factory(settings).generate(version["brief"])
+                self.artifacts.write(prefix + "/source.png", raw, "image/png")
+                self.artifacts.write(prefix + "/provider.json", json.dumps(meta).encode(), "application/json")
+            data = webp(raw)
+            self.artifacts.write(prefix + "/image.webp", data, "image/webp")
+        checks = validate(data)
+
+        def staged(current):
+            _, v = find_version(current, version["id"])
+            v.update(status="uploading", checks=checks, artifact=prefix + "/image.webp")
+            item = next(t for t in current["tasks"] if t["id"] == task["id"])
+            if item["external_pending"] == "openai":
+                item["external_pending"] = ""
+        update(staged)
+        provider_receipt = self.artifacts.read(prefix + "/provider.json")
+        if provider_receipt:
+            update(lambda j: find_version(j, version["id"])[1].update(provider=json.loads(provider_receipt)))
+        workspace = self.workspace_factory(settings)
+        latest = find_version(self.job(job["id"]), version["id"])[1]
+        if not latest.get("drive_id"):
+            file_id = workspace.new_file_id()
+            update(lambda j: find_version(j, version["id"])[1].update(drive_id=file_id))
+        latest = find_version(self.job(job["id"]), version["id"])[1]
+        name = f"{version['brief']['slug']}-{version['id'][:12]}.webp"
+        if not latest.get("drive"):
+            drive = workspace.upload(latest["drive_id"], job["source"]["folder_id"], name, data,
+                                     {"job_id": job["id"], "version_id": version["id"],
+                                      "sha256": checks["sha256"], "alt": version["brief"]["alt"]})
+            update(lambda j: find_version(j, version["id"])[1].update(drive=drive))
+        if settings.canva_enabled:
+            self.canva(job, task, version["id"], settings, data, name, update)
+
+        def ready(current):
+            _, v = find_version(current, version["id"])
+            v.update(status="awaiting_review", error="")
+            current["status"] = "awaiting_review" if all(
+                v["status"] in {"awaiting_review", "approved"} for v in active_versions(current)) else "processing"
+            current["error"] = ""
+        update(ready)
+
+    def canva(self, job, task, version_id, settings, data, name, update):
+        provider = self.canva_factory(settings)
+        version = find_version(self.job(job["id"]), version_id)[1]
+
+        def phase(name):
+            def change(current):
+                next(t for t in current["tasks"] if t["id"] == task["id"])["external_pending"] = name
+            update(change)
+        if not version.get("canva_upload_id"):
+            current_task = next(t for t in self.job(job["id"])["tasks"] if t["id"] == task["id"])
+            if current_task["external_pending"]:
+                raise Ambiguous("Lượt upload Canva trước chưa rõ kết quả")
+            phase("canva_upload")
+            upload_id = provider.upload(name, data)
+            update(lambda j: find_version(j, version_id)[1].update(canva_upload_id=upload_id))
+            phase("")
+        version = find_version(self.job(job["id"]), version_id)[1]
+        if not version.get("canva_asset_id"):
+            asset_id = provider.poll(version["canva_upload_id"])
+            update(lambda j: find_version(j, version_id)[1].update(canva_asset_id=asset_id))
+        version = find_version(self.job(job["id"]), version_id)[1]
+        if not version.get("canva"):
+            current_task = next(t for t in self.job(job["id"])["tasks"] if t["id"] == task["id"])
+            if current_task["external_pending"]:
+                raise Ambiguous("Lượt tạo design Canva trước chưa rõ kết quả")
+            phase("canva_design")
+            design = provider.design(version["canva_asset_id"], version["brief"]["slug"])
+            update(lambda j: find_version(j, version_id)[1].update(canva=design))
+            phase("")
+
+    def approve(self, ident, version_id, sha256, reviewer):
+        job = self.job(ident)
+        slot, version = find_version(job, version_id)
+        if slot["active"] != version_id or version["status"] not in {"awaiting_review", "approved"}:
+            raise Conflict("Ảnh đã thay đổi hoặc chưa đủ điều kiện duyệt")
+        data = self.artifacts.read(version["artifact"])
+        if validate(data)["sha256"] != sha256 or version["checks"]["sha256"] != sha256:
+            raise Conflict("Ảnh khác với bản đã xem trước; cần kiểm tra lại")
+        self.workspace_factory(Settings.model_validate(job["config"])).verify(
+            version["drive_id"], job["source"]["folder_id"], sha256)
+
+        def approve(current):
+            slot, v = find_version(current, version_id)
+            if current["status"] in {"completed", "finalizing", "reopening", "archived"}:
+                if v.get("approved"):
+                    return
+                raise Conflict("Bài đã khóa duyệt")
+            if slot["active"] != version_id or v["status"] not in {"awaiting_review", "approved"}:
+                raise Conflict("Ảnh đã thay đổi trong lúc kiểm tra")
+            v.update(approved=True, status="approved", reviewer=reviewer, approved_at=time.time())
+            if all(v.get("approved") for v in active_versions(current)):
+                current["status"] = "finalizing"
+                current["tasks"].append(new_task(ident, "finalize"))
+        self.change(ident, approve)
+        self.dispatch()
+        return self.job(ident)
+
+    def finalize(self, job, settings):
+        if job["status"] != "finalizing" or not job["slots"]:
+            raise Conflict("Bài chưa khóa đủ ảnh để hoàn tất")
+        workspace = self.workspace_factory(settings)
+        versions = active_versions(job)
+        for version in versions:
+            if not version.get("approved") or version["status"] != "approved":
+                raise Conflict("Còn ảnh chưa duyệt")
+            data = self.artifacts.read(version["artifact"])
+            if validate(data)["sha256"] != version["checks"]["sha256"]:
+                raise Conflict("Ảnh đã đổi sau khi duyệt")
+            workspace.verify(version["drive_id"], job["source"]["folder_id"], version["checks"]["sha256"])
+        workspace.mark(job["source"]["doc_id"], job["source"]["folder_id"],
+                       job["document"]["source_hash"], len(versions), True)
+
+    def regenerate(self, ident, version_id, prompt=None, acknowledge_uncertain=False):
+        def regenerate(current):
+            if current["status"] in {"completed", "finalizing", "reopening", "archived"}:
+                raise Conflict("Bài đã khóa; mở lại bài trước khi tạo phiên bản ảnh mới")
+            slot, previous = find_version(current, version_id)
+            if len(slot["versions"]) >= 8:
+                raise Conflict("Đã có 8 phiên bản cho ảnh này; cần lưu trữ lịch sử trước khi tạo thêm")
+            if slot["active"] != version_id:
+                raise Conflict("Chỉ tạo lại từ phiên bản đang chọn")
+            tasks = [t for t in current["tasks"] if t.get("version_id") == version_id]
+            if any(t.get("lease_until", 0) > time.time() for t in tasks):
+                raise Conflict("Ảnh đang xử lý; chờ worker kết thúc")
+            if any(t.get("external_pending") for t in tasks) and not acknowledge_uncertain:
+                raise Conflict("Cần xác nhận đã đối soát lượt gọi chưa rõ kết quả trước khi tạo ảnh mới")
+            brief = copy.deepcopy(previous["brief"])
+            if prompt:
+                brief["prompt"] = prompt
+            version = {"id": uid(), "status": "queued", "brief": brief, "approved": False,
+                       "created_at": time.time(), "error": ""}
+            slot["versions"].append(version)
+            slot["active"] = version["id"]
+            current["tasks"].append(new_task(ident, "image", version["id"]))
+            current.update(status="processing", error="")
+        self.change(ident, regenerate)
+        self.dispatch()
+        return self.job(ident)
+
+    def retry(self, ident, task_id):
+        def retry(current):
+            task = next(t for t in current["tasks"] if t["id"] == task_id)
+            if task["status"] != "failed" or task.get("external_pending"):
+                raise Conflict("Chỉ thử lại tác vụ lỗi đã biết kết quả. Tác vụ chưa rõ kết quả cần đối soát")
+            if current["status"] in {"completed", "reopening", "archived"}:
+                raise Conflict("Bài đang khóa")
+            if task.get("version_id"):
+                slot, _ = find_version(current, task["version_id"])
+                if slot["active"] != task["version_id"]:
+                    raise Conflict("Phiên bản này đã được thay thế")
+            task["status"] = "done"
+            current["tasks"].append(new_task(ident, task["kind"], task.get("version_id")))
+            current["status"] = "finalizing" if task["kind"] == "finalize" else "processing"
+            current["error"] = ""
+        self.change(ident, retry)
+        self.dispatch()
+        return self.job(ident)
+
+    def reopen(self, ident):
+        job = self.job(ident)
+        if job["status"] not in {"completed", "reopening"}:
+            raise Conflict("Chỉ mở lại bài đã hoàn tất")
+        # Lock first, then clear the external checkbox before permitting any regeneration.
+        def lock(current):
+            if current["status"] not in {"completed", "reopening"}:
+                raise Conflict("Bài đã thay đổi trạng thái")
+            current["status"] = "reopening"
+        self.change(ident, lock)
+        workspace = self.workspace_factory(Settings.model_validate(job["config"]))
+        workspace.mark(job["source"]["doc_id"], job["source"]["folder_id"],
+                       job["document"]["source_hash"], len(job["slots"]), False)
+
+        def reopen(current):
+            for version in active_versions(current):
+                version.update(approved=False, status="awaiting_review")
+            current.update(status="awaiting_review", error="")
+        self.change(ident, reopen)
+        return self.job(ident)
+
+    def recover(self, ident, task_id, acknowledged=False):
+        """Manual recovery after the operator inspects exhausted queues/provider requests."""
+        job = self.job(ident)
+        task = next(t for t in job["tasks"] if t["id"] == task_id)
+        if task.get("lease_until", 0) > time.time():
+            raise Conflict("Worker vẫn còn lease; chưa được phục hồi")
+        if task["status"] not in {"running", "submitted", "needs_reconcile"}:
+            raise Conflict("Tác vụ không cần phục hồi")
+        if not acknowledged:
+            raise Conflict("Cần xác nhận đã đối soát hàng đợi và lượt gọi nhà cung cấp")
+        receipt = (self.artifacts.read(f"{ident}/plan.json") if task["kind"] == "plan" else
+                   self.artifacts.read(f"{ident}/{task['version_id']}/source.png")
+                   if task["kind"] == "image" else b"idempotent")
+        if task.get("external_pending") and not receipt:
+            raise Conflict("Chưa có biên nhận kết quả. Tạo phiên bản mới sau khi đối soát, không retry tự động")
+        if task.get("external_pending", "").startswith("canva"):
+            raise Conflict("Canva có kết quả chưa rõ. Cần đối soát asset/design trước khi tạo phiên bản mới")
+
+        def recover(current):
+            item = next(t for t in current["tasks"] if t["id"] == task_id)
+            if item["status"] not in {"running", "submitted", "needs_reconcile"}:
+                raise Conflict("Tác vụ đã được phục hồi")
+            if item.get("lease_until", 0) > time.time():
+                raise Conflict("Worker vừa nhận lại lease")
+            item["status"] = "done"
+            current["tasks"].append(new_task(ident, item["kind"], item.get("version_id")))
+            current.update(status="finalizing" if item["kind"] == "finalize" else "processing", error="")
+        self.change(ident, recover)
+        self.dispatch()
+        return self.job(ident)
+
+    def replan(self, ident, acknowledged):
+        def replan(current):
+            if not acknowledged or current["slots"] or current["status"] != "needs_attention":
+                raise Conflict("Chỉ phân tích lại khi chưa có bộ ảnh và đã xác nhận chi phí")
+            if any(t.get("lease_until", 0) > time.time() for t in current["tasks"]):
+                raise Conflict("Worker vẫn đang xử lý")
+            for task in current["tasks"]:
+                task["status"] = "done"
+            current["tasks"].append(new_task(ident, "plan"))
+            current.update(status="planning", error="")
+        self.change(ident, replan)
+        self.dispatch()
+        return self.job(ident)
+
+    def archive(self, ident):
+        job = self.job(ident)
+        document = self.workspace_factory(Settings.model_validate(job["config"])).document(job["source"]["doc_id"])
+        if document["source_hash"] == job["document"]["source_hash"]:
+            raise Conflict("Nội dung chưa thay đổi; dùng Mở lại bài hoặc Tạo phiên bản mới")
+        key = "jobs/" + ident
+        source_key = "sources/" + digest((job["config"]["spreadsheet_id"] + job["source"]["doc_id"]).encode())
+
+        def archive(values):
+            current = values[key]
+            if any(t.get("lease_until", 0) > time.time() for t in current["tasks"]):
+                raise Conflict("Worker vẫn đang xử lý")
+            current["status"] = "archived"
+            for task in current["tasks"]:
+                task["status"] = "done"
+            if values[source_key] and values[source_key].get("job_id") == ident:
+                values[source_key] = {"job_id": ""}
+        self.store.atomic([key, source_key], archive)
+        return self.job(ident)

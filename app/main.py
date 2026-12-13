@@ -1,0 +1,291 @@
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.config import Environment, PILOT_ROWS, Settings
+from app.engine import Conflict, Engine, find_version
+from app.media import CloudArtifacts, LocalArtifacts
+from app.providers import CanvaProvider, OpenAIProvider, SafeRetry
+from app.queue import CloudQueue
+from app.secrets import SecretVault, validate_secret_input
+from app.store import FirestoreStore, SQLiteStore
+from app.workspace import Workspace
+
+log = logging.getLogger("image_automation")
+STATIC = Path(__file__).parent / "static"
+
+
+def services(env):
+    env.check_production()
+    cloud = env.app_env == "production"
+    store = (FirestoreStore(env.google_cloud_project, env.firestore_database) if cloud
+             else SQLiteStore(Path(env.data_dir) / "state.db"))
+    artifacts = CloudArtifacts(env.google_cloud_project, env.storage_bucket) if cloud else LocalArtifacts(
+        Path(env.data_dir) / "artifacts")
+    vault = SecretVault(env.google_cloud_project)
+    return Engine(store, artifacts, vault, lambda s: Workspace(s, vault), lambda s: OpenAIProvider(s, vault),
+                  lambda s: CanvaProvider(s, vault, store), CloudQueue(env) if cloud else None)
+
+
+def authenticate(request, env):
+    from google.auth.transport.requests import Request as GoogleRequest
+    from google.oauth2 import id_token
+    if env.app_env == "development":
+        host = request.url.hostname
+        if host not in {"127.0.0.1", "localhost", "testserver"}:
+            raise HTTPException(403, "Chế độ local chỉ cho phép truy cập qua localhost")
+        return "local-reviewer"
+    try:
+        if request.url.path.startswith("/worker/"):
+            token = request.headers.get("authorization", "").removeprefix("Bearer ")
+            claims = id_token.verify_oauth2_token(token, GoogleRequest(), env.worker_url.rstrip("/"))
+            if claims.get("email") != env.tasks_service_account or claims.get("email_verified") is not True:
+                raise ValueError("Wrong worker identity")
+        else:
+            token = request.headers.get("x-goog-iap-jwt-assertion", "")
+            claims = id_token.verify_token(token, GoogleRequest(), audience=env.iap_audience,
+                                           certs_url="https://www.gstatic.com/iap/verify/public_key")
+            if claims.get("iss") != "https://cloud.google.com/iap":
+                raise ValueError("Wrong issuer")
+            allowed = {email.strip().casefold() for email in env.allowed_emails.split(",") if email.strip()}
+            if claims.get("email", "").casefold() not in allowed:
+                raise ValueError("Email not allowed")
+        return claims["email"]
+    except Exception:
+        raise HTTPException(401, "Chưa đăng nhập hoặc tài khoản chưa được cấp quyền") from None
+
+
+class StrictBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SyncBody(StrictBody):
+    rows: list[int] = Field(default_factory=lambda: PILOT_ROWS.copy(), min_length=1, max_length=20)
+
+
+class ApproveBody(StrictBody):
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    reviewed: Literal[True]
+
+
+class RegenerateBody(StrictBody):
+    prompt: str | None = Field(default=None, min_length=20, max_length=5000)
+    acknowledge_uncertain: bool = False
+
+
+class SecretBody(StrictBody):
+    value: str = Field(min_length=1, max_length=60000, repr=False)
+
+
+class TaskBody(StrictBody):
+    job_id: str = Field(pattern=r"^[a-f0-9]{40}$")
+    task_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class RecoveryBody(StrictBody):
+    acknowledged: Literal[True]
+
+
+def create_app(env=None, engine=None):
+    env = env or Environment()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.engine = engine or services(env)
+        yield
+
+    app = FastAPI(title="SnapSave AI Image Automation", docs_url=None, redoc_url=None,
+                  openapi_url=None, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        path = request.url.path
+        try:
+            if path != "/healthz":
+                worker = path.startswith("/worker/")
+                if env.app_env == "production" and worker != (env.service_role == "worker"):
+                    return JSONResponse({"detail": "Không tìm thấy"}, status_code=404)
+                request.state.reviewer = authenticate(request, env)
+                if request.method not in {"GET", "HEAD", "OPTIONS"} and not worker:
+                    if request.headers.get("x-app-request") != "1":
+                        raise HTTPException(403, "Thiếu header chống CSRF")
+                    origin = request.headers.get("origin")
+                    if origin and urlparse(origin).netloc != request.url.netloc:
+                        raise HTTPException(403, "Origin không hợp lệ")
+                length = request.headers.get("content-length", "0")
+                if not length.isdigit() or int(length) > 100000:
+                    raise HTTPException(413, "Nội dung yêu cầu quá lớn")
+            response = await call_next(request)
+        except HTTPException as exc:
+            response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        response.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                                 "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
+                                 "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; "
+                                 "script-src 'self'; style-src 'self'; frame-ancestors 'none'; "
+                                 "base-uri 'self'; form-action 'self'"})
+        return response
+
+    @app.exception_handler(Conflict)
+    async def conflict_handler(request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(ValueError)
+    async def value_handler(request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.exception_handler(Exception)
+    async def error_handler(request, exc):
+        log.error("request_failed method=%s path=%s error_type=%s", request.method, request.url.path,
+                  type(exc).__name__)
+        return JSONResponse({"detail": f"Lỗi {type(exc).__name__}; kiểm tra cấu hình và quyền API"}, status_code=502)
+
+    @app.get("/healthz")
+    def health():
+        return {"ok": True, "role": env.service_role, "version": "0.1.0"}
+
+    @app.get("/")
+    def dashboard():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/state")
+    def state(request: Request):
+        engine = request.app.state.engine
+        jobs = sorted(engine.store.list("jobs"), key=lambda j: j["updated_at"], reverse=True)
+        # Never expose article bodies or secret values in the dashboard listing.
+        result = []
+        for job in jobs:
+            item = {k: v for k, v in job.items() if k not in {"document", "config"}}
+            item["title"] = job["document"]["title"]
+            result.append(item)
+        return {"jobs": result, "settings": engine.settings().model_dump(),
+                "budgets": engine.store.list("budgets"), "mode": env.app_env,
+                "reviewer": request.state.reviewer, "cloud_project": env.google_cloud_project,
+                "pilot_rows": PILOT_ROWS}
+
+    @app.put("/api/settings")
+    def settings(body: Settings, request: Request):
+        request.app.state.engine.configure(body)
+        return {"saved": True}
+
+    @app.post("/api/secrets/{kind}")
+    def secret(kind: Literal["google", "openai", "canva"], body: SecretBody, request: Request):
+        engine = request.app.state.engine
+        name = getattr(engine.settings(), kind + "_secret")
+        engine.vault.write(name, validate_secret_input(kind, body.value))
+        return {"saved": True, "name": name}
+
+    @app.post("/api/preflight")
+    def preflight(request: Request):
+        engine = request.app.state.engine
+        settings = engine.settings()
+        result = []
+        workspace = engine.workspace_factory(settings)
+        try:
+            _, _, rows = workspace.sheet()
+            result.append({"service": "Google Sheets", "ok": True, "detail": f"Đọc được {len(rows)} dòng có Doc"})
+            for row in [r for r in rows if r["row"] in PILOT_ROWS]:
+                doc = workspace.document(row["doc_id"])
+                files = workspace.files(row["folder_id"])
+                result.append({"service": f"Docs/Drive dòng {row['row']}", "ok": True,
+                               "detail": f"{doc['title']}: {len(files)} file hiện có; đọc và kiểm tra quyền folder"})
+        except Exception as exc:
+            result.append({"service": "Google Workspace", "ok": False, "detail": type(exc).__name__})
+        for name, secret_name in [("OpenAI", settings.openai_secret), ("Canva", settings.canva_secret)]:
+            try:
+                engine.vault.read(secret_name)
+                result.append({"service": name, "ok": True,
+                               "detail": "Đọc được secret; chưa phải kiểm thử tạo ảnh/design thật"})
+            except Exception as exc:
+                result.append({"service": name, "ok": False, "detail": "Chưa đọc được secret: " + type(exc).__name__})
+        return {"checks": result, "production_verified": False}
+
+    @app.post("/api/sync")
+    def sync(body: SyncBody, request: Request):
+        if any(row < 2 or row > request.app.state.engine.settings().max_rows for row in body.rows):
+            raise ValueError("Số dòng nằm ngoài phạm vi cấu hình")
+        return {"job_ids": [job["id"] for job in request.app.state.engine.sync(body.rows)]}
+
+    @app.post("/api/dispatch")
+    def dispatch(request: Request):
+        request.app.state.engine.dispatch()
+        return {"dispatched": True}
+
+    @app.get("/api/jobs/{ident}/images/{version_id}")
+    def image(ident: str, version_id: str, request: Request):
+        engine = request.app.state.engine
+        _, version = find_version(engine.job(ident), version_id)
+        if not version.get("artifact"):
+            raise HTTPException(404, "Ảnh chưa được tạo")
+        data = engine.artifacts.read(version["artifact"])
+        if not data:
+            raise HTTPException(404, "Không tìm thấy ảnh đã lưu")
+        return Response(data, media_type="image/webp")
+
+    @app.post("/api/jobs/{ident}/images/{version_id}/approve")
+    def approve(ident: str, version_id: str, body: ApproveBody, request: Request):
+        job = request.app.state.engine.approve(ident, version_id, body.sha256, request.state.reviewer)
+        return {"status": job["status"]}
+
+    @app.post("/api/jobs/{ident}/images/{version_id}/regenerate")
+    def regenerate(ident: str, version_id: str, body: RegenerateBody, request: Request):
+        job = request.app.state.engine.regenerate(ident, version_id, body.prompt, body.acknowledge_uncertain)
+        return {"status": job["status"]}
+
+    @app.post("/api/jobs/{ident}/tasks/{task_id}/retry")
+    def retry(ident: str, task_id: str, request: Request):
+        return {"status": request.app.state.engine.retry(ident, task_id)["status"]}
+
+    @app.post("/api/jobs/{ident}/tasks/{task_id}/recover")
+    def recover(ident: str, task_id: str, body: RecoveryBody, request: Request):
+        return {"status": request.app.state.engine.recover(ident, task_id, body.acknowledged)["status"]}
+
+    @app.post("/api/jobs/{ident}/reopen")
+    def reopen(ident: str, request: Request):
+        return {"status": request.app.state.engine.reopen(ident)["status"]}
+
+    @app.post("/api/jobs/{ident}/replan")
+    def replan(ident: str, body: RecoveryBody, request: Request):
+        return {"status": request.app.state.engine.replan(ident, body.acknowledged)["status"]}
+
+    @app.post("/api/jobs/{ident}/archive")
+    def archive(ident: str, body: RecoveryBody, request: Request):
+        return {"status": request.app.state.engine.archive(ident)["status"]}
+
+    @app.post("/api/local/run-next")
+    def local_run(request: Request):
+        if env.app_env != "development":
+            raise HTTPException(404)
+        engine = request.app.state.engine
+        for job in engine.store.list("jobs"):
+            for task in job["tasks"]:
+                if task["status"] in {"pending", "submitted"}:
+                    try:
+                        return engine.run(job["id"], task["id"])
+                    except SafeRetry as exc:
+                        return JSONResponse({"detail": str(exc)}, status_code=503)
+        return {"status": "empty"}
+
+    @app.post("/worker/task")
+    def worker(body: TaskBody, request: Request):
+        try:
+            return request.app.state.engine.run(body.job_id, body.task_id)
+        except SafeRetry as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=503)
+
+    @app.post("/worker/dispatch")
+    def worker_dispatch(request: Request):
+        request.app.state.engine.dispatch()
+        return {"dispatched": True}
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+app = create_app()

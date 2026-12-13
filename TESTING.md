@@ -1,0 +1,30 @@
+# Bằng chứng kiểm thử
+
+Trạng thái ngày 13/12/2026: **chưa xác nhận production**.
+
+## Đã thực hiện
+
+- Đọc Sheet SnapSave thật, xác định đúng 4 dòng 176, 181, 278, 283; đọc cả 4 Google Docs và danh sách file của 4 folder thông qua Google Drive connector ở bước tiếp nhận.
+- Xác nhận các ô Link Doc/Hình sử dụng smart chip và 7 ảnh hiện có là PNG. Không thay đổi ảnh hoặc checkbox.
+- Chạy bộ kiểm thử Python cho pipeline, parser smart chip, Docs tabs/bảng, WebP, phiên bản, checksum, duyệt, ngân sách đồng thời, retry 429, timeout chưa rõ kết quả, phục hồi lease/outbox, chống CSRF và worker từ chối request không xác thực.
+- Chạy `ruff` và kiểm tra cú pháp JavaScript.
+- Lượt kiểm tra local cuối trước khi upload: `28 passed`, tổng coverage 67%, lint đạt; cú pháp Bash/JavaScript đạt. Có một cảnh báo deprecation từ Starlette TestClient sử dụng httpx; không có test lỗi. Chưa đo coverage bằng API Cloud thật.
+- Chạy FastAPI local tại 127.0.0.1:8787, mở dashboard trong Chrome, kiểm tra chuyển màn hình, lưu cấu hình và thông báo thiếu quyền/secret. Không thấy lỗi JavaScript trong lượt kiểm tra này.
+- `scripts.preflight` xác nhận chưa có ADC hoặc secret dùng được của ứng dụng trong môi trường hiện tại.
+
+## Chưa thực hiện
+
+| Kiểm thử | Trạng thái |
+| --- | --- |
+| App tự đọc Sheets/Docs/Drive bằng Google OAuth của ứng dụng | Chờ Google OAuth/Secret Manager |
+| OpenAI phân tích nội dung và tạo từng ảnh thật | Chờ API key, quyền model và ngân sách |
+| Canva upload asset và tạo design thật | Chờ Canva OAuth của integration |
+| Upload WebP thật rồi đọc lại/duyệt trên 4 folder | Chờ pipeline API thực tế |
+| Firestore transaction, GCS precondition, Cloud Tasks/OIDC trên Cloud | Chờ Google Cloud ADC và project đã xác định |
+| IAP, container build và triển khai Cloud Run | Chờ môi trường Cloud; Docker daemon local chưa chạy |
+
+Các lớp FakeWorkspace, FakeAI và FakeCanva trong tests chỉ mô phỏng. Test sử dụng 4 số dòng không đồng nghĩa đã tạo ảnh thật cho 4 bài. Không dùng báo cáo test giả lập để tích Check hình hoặc tuyên bố production thành công.
+
+## Điều kiện nghiệm thu API
+
+Mỗi bài cần có biên nhận kế hoạch AI, số ảnh do AI chọn, một Image API request riêng cho mỗi ảnh, ảnh WebP đọc được đúng kích thước và chất lượng mã hóa, Drive ID đúng folder và checksum, phiên bản Canva nếu bật, người duyệt và thời gian duyệt. Chỉ sau bước kiểm tra cuối mới ghi Check hình TRUE. Lưu lỗi thực tế và đối soát hóa đơn/usage trước khi mở rộng số bài.
