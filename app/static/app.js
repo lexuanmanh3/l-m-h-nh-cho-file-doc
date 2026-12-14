@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
+const openAISecretOption = $('secret-kind').querySelector('option[value="openai"]');
 const labels = {awaiting_plan:'Chờ kế hoạch ChatGPT',awaiting_image:'Chờ ảnh từ ChatGPT',awaiting_upload:'Đã có ảnh local · chờ upload',planning:'Đang phân tích',processing:'Đang xử lý',awaiting_review:'Chờ duyệt',approved:'Đã duyệt',finalizing:'Kiểm tra cuối',completed:'Hoàn tất',reopening:'Đang mở lại',needs_attention:'Cần xử lý',needs_reconcile:'Cần đối soát',failed:'Lỗi',queued:'Trong hàng đợi',uploading:'Đang upload',archived:'Đã lưu trữ'};
 const money = (micros) => new Intl.NumberFormat('vi-VN',{style:'currency',currency:'USD',maximumFractionDigits:3}).format((micros || 0)/1000000);
 function element(tag, text, cls) { const node=document.createElement(tag); if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node; }
@@ -131,13 +132,20 @@ function renderLocalMode(){
   $('chatgpt-draft').hidden=!(local&&manual);
   $('mode').textContent=local?(manual?'Local · ChatGPT':'Local · OpenAI API'):'Cloud · có bảo vệ';
   $('cloud-project').textContent=local?'Chạy trên máy của bạn. Không cần Cloud Billing cho dashboard và xử lý ảnh local.':('Google Cloud Project: '+state.cloud_project);
-  $('secret-help').textContent=local?'Khóa/tài khoản được mã hóa bằng Windows DPAPI theo tài khoản Windows hiện tại. Chế độ ChatGPT không cần OpenAI API key.':'Khóa được thêm thành phiên bản Secret Manager mới.';
+  $('secret-help').textContent=local?(manual?'Chế độ ChatGPT không cần OpenAI API key. Kết nối Google để ứng dụng tự đọc bài và upload Drive. Thông tin kết nối được lưu mã hóa trên máy.':'Thông tin kết nối được lưu mã hóa trên máy. OpenAI API key chỉ dùng cho chế độ API.'):'Khóa được thêm thành phiên bản Secret Manager mới.';
   if(manual)$('budget').textContent='Chế độ ChatGPT: không gọi OpenAI API';
   $('dispatch').hidden=local;
   apiSettingsVisibility(manual);
 }
 function apiSettingsVisibility(manual){
   document.querySelectorAll('[data-api-only]').forEach(node=>node.hidden=manual);
+  const services=$('secret-kind');
+  if(manual){
+    if(services.value==='openai')services.value='google';
+    openAISecretOption.remove();
+  }else if(!openAISecretOption.parentElement){
+    services.append(openAISecretOption);
+  }
 }
 $('settings-form').elements.namedItem('generation_mode').addEventListener('change',event=>apiSettingsVisibility(event.target.value==='chatgpt'));
 $('draft-form').addEventListener('submit',event=>{
