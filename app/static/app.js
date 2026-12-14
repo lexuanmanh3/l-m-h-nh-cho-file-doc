@@ -3,6 +3,9 @@ const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
 let handledGoogleResult = false;
+let settingsDirty = false;
+let schemaLoading = false;
+let loadedSheetId = '';
 const openAISecretOption = $('secret-kind').querySelector('option[value="openai"]');
 const labels = {awaiting_plan:'Chờ kế hoạch ChatGPT',awaiting_image:'Chờ ảnh từ ChatGPT',awaiting_upload:'Đã có ảnh local · chờ upload',planning:'Đang phân tích',processing:'Đang xử lý',awaiting_review:'Chờ duyệt',approved:'Đã duyệt',finalizing:'Kiểm tra cuối',completed:'Hoàn tất',reopening:'Đang mở lại',needs_attention:'Cần xử lý',needs_reconcile:'Cần đối soát',failed:'Lỗi',queued:'Trong hàng đợi',uploading:'Đang upload',archived:'Đã lưu trữ'};
 const money = (micros) => new Intl.NumberFormat('vi-VN',{style:'currency',currency:'USD',maximumFractionDigits:3}).format((micros || 0)/1000000);
@@ -10,7 +13,7 @@ function element(tag, text, cls) { const node=document.createElement(tag); if(te
 function notice(text,error=false){$('notice').textContent=text;$('notice').className=error?'error':'';$('notice').hidden=false;}
 async function api(path, method='GET', body){const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-App-Request':'1'},body:body===undefined?undefined:JSON.stringify(body)});let data;try{data=await response.json();}catch{throw new Error('Máy chủ chưa trả dữ liệu hợp lệ');}if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Dữ liệu nhập chưa hợp lệ');return data;}
 async function action(fn,success){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();if(success)notice(success);await refresh();}catch(error){notice(error.message,true);}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
-function view(name){document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!==name);document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('active',n.dataset.view===name));}
+function view(name){document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!==name);document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('active',n.dataset.view===name));if(name==='settings'&&state&&!loadedSheetId&&!schemaLoading&&(state.google_login?.connected||state.mode==='production'))loadSheetSchema();}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));
 function badge(status){return element('span',labels[status]||status,'badge '+(['failed','needs_reconcile','needs_attention'].includes(status)?'error':status==='awaiting_review'?'warn':''));}
 function safeLink(url,text){const link=element('a',text);try{const parsed=new URL(url);if(parsed.protocol==='https:' && (parsed.hostname==='drive.google.com'||parsed.hostname==='docs.google.com'||parsed.hostname==='www.canva.com'||parsed.hostname==='canva.com')){link.href=url;link.target='_blank';link.rel='noopener noreferrer';}}catch{}return link;}
@@ -18,18 +21,19 @@ function card(job,slot){const v=slot.versions.find(v=>v.id===slot.active);const 
 if(v.status==='awaiting_review'){const check=element('label',undefined,'check');const input=element('input');input.type='checkbox';check.append(input,document.createTextNode('Tôi đã kiểm tra nội dung, chữ và ảnh độc lập'));body.append(check);const approve=element('button','Duyệt ảnh','primary');approve.addEventListener('click',()=>{if(!input.checked){notice('Hãy kiểm tra ảnh và tích xác nhận trước khi duyệt.',true);return;}action(()=>api(`/api/jobs/${job.id}/images/${v.id}/approve`,'POST',{sha256:v.checks.sha256,reviewed:true}),'Đã duyệt phiên bản ảnh.');});actions.append(approve);}
 if(!['completed','finalizing','reopening','archived'].includes(job.status)){const regenerate=element('button','Tạo phiên bản mới','secondary');regenerate.addEventListener('click',()=>{const uncertain=v.status==='needs_reconcile';if(!window.confirm(uncertain?'Lượt gọi trước chưa rõ kết quả. Bạn đã đối soát và đồng ý phát sinh chi phí tạo một ảnh mới?':(job.generation_mode==='chatgpt'?'Thêm ô để nhận ảnh mới từ ChatGPT? Bản cũ được giữ nguyên.':'Tạo lại riêng ảnh này? Bản cũ được giữ lại; lượt gọi mới có thể phát sinh phí.')))return;const prompt=window.prompt('Prompt mới (để trống để giữ prompt hiện tại):','');if(prompt===null)return;action(()=>api(`/api/jobs/${job.id}/images/${v.id}/regenerate`,'POST',{prompt:prompt||null,acknowledge_uncertain:uncertain}),'Đã tạo phiên bản mới. Với chế độ ChatGPT, hãy tạo ảnh riêng rồi nhập vào ô mới.');});actions.append(regenerate);}if(job.generation_mode==='chatgpt')chatgptImageControls(job,v,body,actions);body.append(actions);article.append(body);return article;}
 function renderJobs(){const container=$('jobs');container.replaceChildren();$('empty').hidden=state.jobs.length>0;$('job-count').textContent=state.jobs.length;for(const job of state.jobs){const section=element('section',undefined,'job panel');const head=element('div',undefined,'job-header');const info=element('div');info.append(element('h2',job.title||job.source.keyword));const meta=element('div',undefined,'job-meta');meta.append(element('span','Dòng '+job.source.row),safeLink(job.source.doc_url,'Bài viết ↗'),safeLink(job.source.folder_url,'Folder ảnh ↗'));info.append(meta);head.append(info,badge(job.status));section.append(head);if(job.error)section.append(element('div',job.error,'job-error'));const grid=element('div',undefined,'image-grid');for(const slot of job.slots)grid.append(card(job,slot));if(!job.slots.length)grid.append(element('p','Kế hoạch ảnh đang chờ phân tích nội dung.'));section.append(grid,operationalControls(job));if(job.generation_mode==='chatgpt')section.append(chatgptPlanControls(job));const history=element('details',undefined,'version-log');history.append(element('summary',job.source_verified===false?'Lịch sử phiên bản · Chưa kiểm tra lại file cũ trên Drive':`Lịch sử phiên bản · ${job.existing_files.length} file cũ được giữ nguyên`));for(const slot of job.slots)for(const v of slot.versions){if(v.drive)history.append(safeLink(v.drive.url,`${v.brief.slug} · ${v.id.slice(0,8)} · ${labels[v.status]||v.status}${slot.active===v.id?' · Đang chọn':''}`));}section.append(history);const tasks=element('details',undefined,'task-log');tasks.append(element('summary','Nhật ký tác vụ & chi phí dự phòng'));for(const task of job.tasks){const line=element('div',`${task.kind} · ${task.status} · lần ${task.attempts}${task.error?' · '+task.error:''}`);if(task.status==='failed'&&!task.external_pending){const retry=element('button','Thử lại','secondary');retry.addEventListener('click',()=>action(()=>api(`/api/jobs/${job.id}/tasks/${task.id}/retry`,'POST',{}),'Đã xếp hàng thử lại.'));line.append(retry);}tasks.append(line);}const cost=Object.values(job.charges).reduce((total,c)=>total+c.reserved_micros,0);tasks.append(element('p','Dự phòng của bài: '+money(cost)));section.append(tasks);container.append(section);}}
-function fillSettings(){const form=$('settings-form');for(const [key,value] of Object.entries(state.settings)){const input=form.elements.namedItem(key);if(input){if(input.type==='checkbox')input.checked=value;else input.value=value;}}for(const [name,key] of [['monthly_budget','monthly_budget_micros'],['planner_reserve','planner_reserve_micros'],['image_reserve','image_reserve_micros']])form.elements.namedItem(name).value=state.settings[key]/1000000;}
-async function refresh(){state=await api('/api/state');$('mode').textContent=state.mode==='production'?'Cloud · có bảo vệ':'Local · chưa triển khai';$('identity').textContent=state.reviewer;$('cloud-project').textContent=state.cloud_project?'Google Cloud Project: '+state.cloud_project:'Chưa cấu hình GOOGLE_CLOUD_PROJECT cho phiên chạy này.';$('local-run').hidden=state.mode!=='development';$('count-all').textContent=state.jobs.length;$('count-done').textContent=state.jobs.filter(j=>j.status==='completed').length;$('count-review').textContent=state.jobs.flatMap(j=>j.slots.map(s=>s.versions.find(v=>v.id===s.active))).filter(v=>v.status==='awaiting_review').length;const month=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).format(new Date());const dateParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(new Date());const monthKey=dateParts.find(p=>p.type==='year').value+'-'+dateParts.find(p=>p.type==='month').value;const budget=state.budgets.find(b=>b.month===monthKey);$('cost').textContent=money(budget?.reserved_micros);$('budget').textContent='Hạn mức '+money(state.settings.monthly_budget_micros)+' · '+month;renderJobs();renderAutomation();renderLocalMode();if(document.activeElement?.closest('form')===null)fillSettings();}
+function selectValue(input,value){if(!Array.from(input.options).some(option=>option.value===value))input.add(new Option(value,value));input.value=value;}
+function fillSettings(){const form=$('settings-form');for(const [key,value] of Object.entries(state.settings)){const input=form.elements.namedItem(key);if(input){if(input.type==='checkbox')input.checked=value;else if(input.tagName==='SELECT')selectValue(input,String(value));else input.value=value;}}for(const [name,key] of [['monthly_budget','monthly_budget_micros'],['planner_reserve','planner_reserve_micros'],['image_reserve','image_reserve_micros']])form.elements.namedItem(name).value=state.settings[key]/1000000;}
+async function refresh(){state=await api('/api/state');if(!settingsDirty)fillSettings();$('identity').textContent=state.reviewer;$('local-run').hidden=state.mode!=='development';$('count-all').textContent=state.jobs.length;$('count-done').textContent=state.jobs.filter(j=>j.status==='completed').length;$('count-review').textContent=state.jobs.flatMap(j=>j.slots.map(s=>s.versions.find(v=>v.id===s.active))).filter(v=>v.status==='awaiting_review').length;const month=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).format(new Date());const dateParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(new Date());const monthKey=dateParts.find(p=>p.type==='year').value+'-'+dateParts.find(p=>p.type==='month').value;const budget=state.budgets.find(b=>b.month===monthKey);$('cost').textContent=money(budget?.reserved_micros);$('budget').textContent='Hạn mức '+money(state.settings.monthly_budget_micros)+' · '+month;renderJobs();renderAutomation();renderLocalMode();}
 $('refresh').addEventListener('click',()=>action(async()=>{},'Đã cập nhật tiến độ.'));
 $('sync').addEventListener('click',()=>{const rows=$('rows').value.split(/[\s,;]+/).filter(Boolean).map(Number);if(rows.some(n=>!Number.isInteger(n)||n<2)){notice('Nhập số dòng hợp lệ, cách nhau bằng dấu phẩy.',true);return;}action(()=>api('/api/sync','POST',{rows}),'Đã tiếp nhận bài và xếp hàng xử lý.');});
 $('dispatch').addEventListener('click',()=>action(()=>api('/api/dispatch','POST',{}),'Đã gửi các tác vụ chưa được xác nhận vào hàng đợi.'));
 $('local-run').addEventListener('click',()=>action(()=>api('/api/local/run-next','POST',{}),'Đã chạy một tác vụ local.'));
-$('auto-settings').addEventListener('click',()=>view('settings'));
+$('auto-settings').addEventListener('click',()=>{view('settings');$('settings-advanced').open=true;});
 $('auto-scan').addEventListener('click',()=>action(async()=>{const result=await api('/api/automation/scan','POST',{});const problem=['blocked','failed','needs_attention'].includes(result.status);notice(result.message||(result.status==='disabled'?'Hãy bật chế độ tự động trong Cấu hình & API trước.':`Đã quét Sheet, tiếp nhận ${(result.received||[]).length} bài.`),problem);}));
-$('settings-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;const settings={...state.settings};for(const key of Object.keys(settings)){const input=form.elements.namedItem(key);if(input){settings[key]=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;}}for(const [name,key]of [['monthly_budget','monthly_budget_micros'],['planner_reserve','planner_reserve_micros'],['image_reserve','image_reserve_micros']])settings[key]=Math.round(Number(form.elements.namedItem(name).value)*1000000);action(()=>api('/api/settings','PUT',settings),'Đã lưu cấu hình. Cấu hình mới áp dụng cho bài được tiếp nhận sau đó; giảm ngân sách áp dụng ngay.');});
+$('settings-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;const settings={...state.settings};for(const key of Object.keys(settings)){const input=form.elements.namedItem(key);if(input&&!input.disabled){settings[key]=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;}}if(settings.generation_mode==='api')for(const [name,key]of [['monthly_budget','monthly_budget_micros'],['planner_reserve','planner_reserve_micros'],['image_reserve','image_reserve_micros']])settings[key]=Math.round(Number(form.elements.namedItem(name).value)*1000000);action(async()=>{if(schemaLoading)throw new Error('Đợi ứng dụng lấy xong tab và cột.');if(sheetId(settings.spreadsheet_id)!==state.settings.spreadsheet_id&&loadedSheetId!==sheetId(settings.spreadsheet_id))throw new Error('Bấm Lấy tab & cột trước khi lưu Sheet mới.');if(settings.generation_mode==='api'&&$('ai-key').value.trim()){await api('/api/secrets/openai','POST',{value:$('ai-key').value.trim()});$('ai-key').value='';}await api('/api/settings','PUT',settings);settingsDirty=false;},'Đã lưu cấu hình. Bài tiếp nhận mới sẽ dùng Sheet, cột và AI bạn vừa chọn.');});
 $('secret-form').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await api('/api/secrets/'+$('secret-kind').value,'POST',{value:$('secret-value').value});$('secret-value').value='';},'Đã lưu phiên bản secret mới.');});
 $('preflight').addEventListener('click',()=>action(async()=>{const data=await api('/api/preflight','POST',{});const target=$('preflight-result');target.replaceChildren();for(const check of data.checks){const row=element('div',undefined,'check-result '+(check.ok?'':'fail'));row.append(element('strong',(check.ok?'✓ ':'! ')+check.service),element('span',check.detail));target.append(row);}},'Đã kiểm tra kết nối. Việc tạo ảnh thật được xác nhận qua tác vụ thực tế.'));
-refresh().catch(error=>notice(error.message,true));
+refresh().then(()=>{if(window.location.hash==='#settings')view('settings');}).catch(error=>notice(error.message,true));
 setInterval(()=>{if(!busy&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))refresh().catch(error=>notice(error.message,true));},15000);
 
 function operationalControls(job){
@@ -136,11 +140,16 @@ function renderLocalMode(){
   $('secret-help').textContent=local?(manual?'Chế độ ChatGPT không cần OpenAI API key. Kết nối Google để ứng dụng tự đọc bài và upload Drive. Thông tin kết nối được lưu mã hóa trên máy.':'Thông tin kết nối được lưu mã hóa trên máy. OpenAI API key chỉ dùng cho chế độ API.'):'Khóa được thêm thành phiên bản Secret Manager mới.';
   if(manual)$('budget').textContent='Chế độ ChatGPT: không gọi OpenAI API';
   $('dispatch').hidden=local;
-  apiSettingsVisibility(manual);
+  $('cost').closest('article').hidden=manual;
+  document.querySelector('.stats').classList.toggle('chatgpt-mode',manual);
+  $('automation-status').closest('section').hidden=!state.settings.auto_scan_enabled;
+  $('settings-form').elements.namedItem('generation_mode').querySelector('option[value="chatgpt"]').disabled=!local;
+  apiSettingsVisibility($('settings-form').elements.namedItem('generation_mode').value==='chatgpt');
   renderGoogleLogin();
 }
 function apiSettingsVisibility(manual){
-  document.querySelectorAll('[data-api-only]').forEach(node=>node.hidden=manual);
+  document.querySelectorAll('[data-api-only]').forEach(node=>{node.hidden=manual;node.querySelectorAll('input,select,textarea').forEach(input=>input.disabled=manual);});
+  $('ai-mode-help').textContent=manual?'Sao chép prompt sang ChatGPT, sau đó tải ảnh về và nhập vào ứng dụng.':'Ứng dụng tự phân tích và tạo ảnh bằng API. Dùng key riêng và đặt giới hạn chi phí bên dưới để chạy.';
   const services=$('secret-kind');
   if(manual){
     if(services.value==='openai')services.value='google';
@@ -165,8 +174,8 @@ function renderGoogleLogin(){
   $('google-signin-top').textContent=login.connected?'Tài khoản Google':'Đăng nhập Google';
   $('google-signin').textContent=login.connected?'Đổi tài khoản Google':'Đăng nhập Google';
   $('google-disconnect').hidden=!login.connected;
-  $('google-login-status').textContent=login.connected?('Đã kết nối'+(account.email?' · '+account.email:'')+'. Bấm Kiểm tra ngay để xác minh quyền truy cập.'):(login.error||'Chưa đăng nhập Google.');
-  if(!login.client_configured)$('google-client-setup').open=true;
+  $('google-login-status').textContent=login.connected?('Đã kết nối'+(account.email?' · '+account.email:'')):(login.error||'Đăng nhập tài khoản có quyền đọc Sheet và lưu ảnh vào folder.');
+  if(!login.client_configured){$('google-client-setup').open=true;$('google-management').open=true;}
   if(!handledGoogleResult){
     const result=new URLSearchParams(window.location.hash.slice(1)).get('google');
     if(result){
@@ -180,7 +189,7 @@ function renderGoogleLogin(){
 }
 function signInGoogle(){
   if(!state.google_login?.client_configured){
-    view('settings');$('google-client-setup').open=true;
+    view('settings');$('google-client-setup').open=true;$('google-management').open=true;
     notice('Cần chọn file cấu hình OAuth Desktop của Google một lần. Sau đó bạn chỉ cần bấm Đăng nhập Google.',true);
     return;
   }
@@ -197,10 +206,69 @@ $('google-client-save').addEventListener('click',()=>action(async()=>{
   const file=$('google-client-file').files[0];
   if(!file||file.size>60000)throw new Error('Chọn file JSON OAuth Desktop của Google, tối đa 60 KB.');
   await api('/api/google/client','POST',{value:await file.text()});
-  $('google-client-file').value='';$('google-client-setup').open=false;
+  $('google-client-file').value='';$('google-client-setup').open=false;$('google-management').open=false;
 },'Đã lưu cấu hình. Bấm Đăng nhập Google để chọn tài khoản và cấp quyền.'));
 $('google-disconnect').addEventListener('click',()=>{
   if(window.confirm('Ngắt kết nối Google trên máy này và tắt tự quét? Ảnh và tiến độ được giữ nguyên. Quyền đã cấp trên Google có thể quản lý trong tài khoản Google của bạn.'))action(()=>api('/api/google/disconnect','POST',{}),'Đã ngắt kết nối trên máy và tắt tự quét.');
 });
+
+function sheetId(value){return value.trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/)?.[1]||value.trim();}
+function columnOptions(columns,selected={}){
+  document.querySelectorAll('[data-column]').forEach(input=>{
+    const optional=input.hasAttribute('data-optional-column');
+    input.replaceChildren(new Option(optional?'Không dùng':'Chọn cột',''));
+    for(const column of columns)input.add(new Option(column.letter+' · '+(column.name||'Chưa có tiêu đề'),column.value));
+    input.value=selected[input.name]||'';
+  });
+}
+async function loadSheetSchema(tabName=''){
+  if(schemaLoading||!state)return;
+  const source=$('sheet-source').value.trim();
+  if(!source){notice('Dán link Google Sheet trước.',true);$('sheet-source').focus();return;}
+  const previous=Object.fromEntries(Array.from(document.querySelectorAll('[data-column]'),input=>[input.name,input.value]));
+  const sameSelection=loadedSheetId===sheetId(source)&&$('sheet-tab').value===tabName;
+  loadedSheetId='';schemaLoading=true;
+  $('load-sheet').disabled=true;$('sheet-tab').disabled=true;
+  columnOptions([]);
+  document.querySelectorAll('[data-column]').forEach(input=>input.disabled=true);
+  $('sheet-load-status').textContent='Đang lấy tab và cột từ Google Sheet…';
+  try{
+    const data=await api('/api/sheets/schema','POST',{spreadsheet_id:source,sheet_name:tabName});
+    if($('sheet-source').value.trim()!==source)return;
+    $('sheet-tab').replaceChildren(...data.tabs.map(tab=>new Option(tab.name,tab.name)));
+    $('sheet-tab').value=data.sheet_name;
+    const savedSource=sheetId(source)===state.settings.spreadsheet_id&&data.sheet_name===state.settings.sheet_name;
+    const defaults={doc_column:'Link Doc',folder_column:'Hình',check_column:'Check hình',content_check_column:'Check Content',image_count_column:'SL Ảnh'};
+    const selected={};
+    for(const key of Object.keys(defaults)){
+      const old=previous[key];
+      if(sameSelection&&data.columns.some(column=>column.value===old))selected[key]=old;
+      else if(savedSource)selected[key]=data.configured_columns[key];
+      else selected[key]=data.columns.find(column=>column.name.normalize('NFKC').trim().toLocaleLowerCase('vi-VN')===defaults[key].toLocaleLowerCase('vi-VN'))?.value||'';
+    }
+    columnOptions(data.columns,selected);
+    loadedSheetId=sheetId(source);settingsDirty=true;
+    $('sheet-load-status').textContent=`Đã tải ${data.tabs.length} tab. Chọn các cột bên dưới rồi lưu cấu hình.`;
+  }catch(error){
+    $('sheet-load-status').textContent='Chưa lấy được tab và cột. Kiểm tra link Sheet và quyền của tài khoản Google.';
+    notice(error.message,true);
+  }finally{
+    schemaLoading=false;
+    $('load-sheet').disabled=busy;$('sheet-tab').disabled=false;
+    document.querySelectorAll('[data-column]').forEach(input=>input.disabled=false);
+  }
+}
+$('load-sheet').addEventListener('click',()=>loadSheetSchema());
+$('sheet-tab').addEventListener('change',()=>loadSheetSchema($('sheet-tab').value));
+$('sheet-source').addEventListener('input',()=>{
+  loadedSheetId='';$('sheet-tab').replaceChildren(new Option('Bấm Lấy tab & cột',''));columnOptions([]);
+  $('sheet-load-status').textContent='Bấm Lấy tab & cột để đọc Sheet mới.';
+});
+$('settings-form').addEventListener('input',()=>settingsDirty=true);
+$('settings-form').addEventListener('change',()=>settingsDirty=true);
+$('settings-form').addEventListener('invalid',event=>{
+  let parent=event.target.parentElement;
+  while(parent&&parent!==event.currentTarget){if(parent.tagName==='DETAILS')parent.open=true;parent=parent.parentElement;}
+},true);
 
 

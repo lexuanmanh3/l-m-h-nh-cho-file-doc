@@ -20,6 +20,42 @@ def normalize(text):
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
+def column_letter(index):
+    result = ""
+    index += 1
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        result = chr(65 + remainder) + result
+    return result
+
+
+def sheet_header(cells):
+    header = {}
+    for index, cell in enumerate(cells):
+        name = normalize(cell.get("formattedValue", ""))
+        if name:
+            header[name] = -1 if name in header else index
+    return header
+
+
+def resolve_column(reference, header):
+    if not reference:
+        return None
+    if re.fullmatch(r"@[A-Z]{1,3}", reference):
+        number = 0
+        for char in reference[1:]:
+            number = number * 26 + ord(char) - 64
+        if number > 18278:
+            raise ValueError("Cột nằm ngoài giới hạn Google Sheet")
+        return number - 1
+    name = normalize(reference)
+    if name not in header:
+        raise ValueError("Thiếu cột " + reference)
+    if header[name] < 0:
+        raise ValueError("Tên cột trùng nhau; hãy chọn theo chữ cái cột: " + reference)
+    return header[name]
+
+
 def cell_url(cell):
     links = [run.get("chip", {}).get("richLinkProperties", {}).get("uri")
              for run in cell.get("chipRuns", [])]
@@ -95,60 +131,104 @@ class Workspace:
         http = AuthorizedHttp(credentials, http=httplib2.Http(timeout=60))
         return build(service, version, http=http, cache_discovery=False)
 
-    def sheet(self):
+    def sheet_properties(self):
         api = self.api("sheets", "v4").spreadsheets()
         metadata = api.get(spreadsheetId=self.settings.spreadsheet_id,
                            fields="sheets.properties").execute(num_retries=3)
-        matches = [s["properties"] for s in metadata["sheets"]
-                   if s["properties"]["title"] == self.settings.sheet_name]
+        return [sheet["properties"] for sheet in metadata.get("sheets", [])
+                if sheet["properties"].get("sheetType", "GRID") == "GRID"]
+
+    def schema(self, sheet_name=""):
+        tabs = self.sheet_properties()
+        if not tabs:
+            raise ValueError("Google Sheet chưa có tab dữ liệu")
+        name = sheet_name or self.settings.sheet_name
+        matches = [tab for tab in tabs if tab["title"] == name]
+        if not matches and not sheet_name:
+            matches = tabs[:1]
+        if len(matches) != 1:
+            raise ValueError("Không tìm thấy đúng tab Google Sheet")
+        props = matches[0]
+        title = props["title"].replace("'", "''")
+        result = self.api("sheets", "v4").spreadsheets().get(
+            spreadsheetId=self.settings.spreadsheet_id, ranges=[f"'{title}'!1:1"],
+            fields="sheets(data(rowData.values(formattedValue)))").execute(num_retries=3)
+        data = result.get("sheets", [{}])[0].get("data", [{}])[0].get("rowData", [])
+        cells = data[0].get("values", []) if data else []
+        header = sheet_header(cells)
+        width = props["gridProperties"]["columnCount"]
+        columns = [{"value": "@" + column_letter(index), "letter": column_letter(index),
+                    "name": cells[index].get("formattedValue", "") if index < len(cells) else ""}
+                   for index in range(min(width, max(len(cells), 26)))]
+        configured = {}
+        for key in ("doc_column", "folder_column", "check_column", "content_check_column", "image_count_column"):
+            try:
+                index = resolve_column(getattr(self.settings, key), header)
+                configured[key] = "@" + column_letter(index) if index is not None and index < width else ""
+            except ValueError:
+                configured[key] = ""
+        return {"tabs": [{"name": tab["title"], "id": tab["sheetId"]} for tab in tabs],
+                "sheet_name": props["title"], "columns": columns, "configured_columns": configured}
+
+    def column_mapping(self, header, width):
+        columns = {}
+        for key in ("doc_column", "folder_column", "check_column", "content_check_column", "image_count_column"):
+            index = resolve_column(getattr(self.settings, key), header)
+            if index is not None and index >= width:
+                raise ValueError("Cột đã chọn nằm ngoài tab: " + getattr(self.settings, key))
+            columns[key] = index
+        selected = [index for index in columns.values() if index is not None]
+        if len(selected) != len(set(selected)):
+            raise ValueError("Mỗi mục phải chọn một cột khác nhau")
+        return columns
+
+    def sheet(self):
+        matches = [props for props in self.sheet_properties() if props["title"] == self.settings.sheet_name]
         if len(matches) != 1:
             raise ValueError("Không tìm thấy đúng tab Google Sheet")
         props = matches[0]
         last = min(props["gridProperties"]["rowCount"], self.settings.max_rows)
-        width = min(props["gridProperties"]["columnCount"], 33)
-        last_column = chr(64 + width) if width <= 26 else "A" + chr(64 + width - 26)
+        width = min(props["gridProperties"]["columnCount"], 18278)
+        last_column = column_letter(width - 1)
         title = self.settings.sheet_name.replace("'", "''")
+        api = self.api("sheets", "v4").spreadsheets()
         data = api.get(spreadsheetId=self.settings.spreadsheet_id, ranges=[f"'{title}'!A1:{last_column}{last}"],
                        fields="sheets(data(startRow,rowData.values(formattedValue,userEnteredValue,hyperlink,"
                               "textFormatRuns,chipRuns)))").execute(num_retries=3)
         grid = data["sheets"][0]["data"][0].get("rowData", [])
         if not grid:
             raise ValueError("Sheet không có header")
-        header = {}
-        for i, cell in enumerate(grid[0].get("values", [])):
-            name = normalize(cell.get("formattedValue", ""))
-            if name:
-                if name in header:
-                    raise ValueError("Header trùng nhau: " + name)
-                header[name] = i
-        for required in ["Link Doc", "Hình", "Check Content", "Check hình", "SL Ảnh"]:
-            if normalize(required) not in header:
-                raise ValueError("Thiếu cột " + required)
+        header = sheet_header(grid[0].get("values", []))
+        columns = self.column_mapping(header, width)
         rows = []
         for index, row in enumerate(grid[1:], 2):
             cells = row.get("values", [])
 
             def cell(name, cells=cells):
-                i = header.get(normalize(name), -1)
+                i = columns.get(name)
+                if i is None:
+                    return {}
                 return cells[i] if 0 <= i < len(cells) else {}
 
             doc_link = ""
             try:
-                doc_link = cell_url(cell("Link Doc"))
+                doc_link = cell_url(cell("doc_column"))
                 if not doc_link:
                     continue
                 doc_id = resource_id(doc_link, "doc")
-                folder_link = cell_url(cell("Hình"))
+                folder_link = cell_url(cell("folder_column"))
                 folder_id = resource_id(folder_link, "folder")
                 error = None
             except ValueError as exc:
                 doc_id, folder_id, folder_link, error = "", "", "", str(exc)
             rows.append({"row": index, "doc_id": doc_id, "doc_url": doc_link,
                          "folder_id": folder_id, "folder_url": folder_link,
-                         "keyword": cell("Keywords").get("formattedValue", "") or
-                                    cell("Link Doc").get("formattedValue", ""),
-                         "content_checked": cell("Check Content").get("userEnteredValue", {}).get("boolValue") is True,
-                         "image_checked": cell("Check hình").get("userEnteredValue", {}).get("boolValue") is True,
+                         "keyword": (cells[header["keywords"]].get("formattedValue", "")
+                                     if 0 <= header.get("keywords", -1) < len(cells) else "") or
+                                    cell("doc_column").get("formattedValue", ""),
+                         "content_checked": (columns["content_check_column"] is None or
+                                             cell("content_check_column").get("userEnteredValue", {}).get("boolValue") is True),
+                         "image_checked": cell("check_column").get("userEnteredValue", {}).get("boolValue") is True,
                          "error": error})
         return props["sheetId"], header, rows
 
@@ -240,8 +320,11 @@ class Workspace:
         if self.document(doc_id)["source_hash"] != source_hash:
             raise ValueError("Nội dung Doc đã thay đổi; cần phân tích và duyệt lại")
         requests = []
-        for name, value in [("Check hình", {"boolValue": checked}), ("SL Ảnh", {"numberValue": count})]:
-            column = header[normalize(name)]
+        for reference, value in [(self.settings.check_column, {"boolValue": checked}),
+                                 (self.settings.image_count_column, {"numberValue": count})]:
+            column = resolve_column(reference, header)
+            if column is None:
+                continue
             requests.append({"updateCells": {"range": {"sheetId": sheet_id, "startRowIndex": row["row"] - 1,
                                                         "endRowIndex": row["row"], "startColumnIndex": column,
                                                         "endColumnIndex": column + 1},

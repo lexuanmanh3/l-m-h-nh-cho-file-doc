@@ -1,6 +1,12 @@
 # Bằng chứng kiểm thử
 
-Trạng thái ngày 14/12/2026: **chưa xác nhận production**.
+Trạng thái ngày 15/12/2026: **chưa xác nhận production**.
+
+## Cấu hình Sheet, tab, cột và AI — 0.3.2
+
+81 kiểm thử Python đạt trên Windows, lint và cú pháp JavaScript đạt. Các ca mới xác minh link Sheet/ID, cột tùy chọn, đọc cột sau AG, tên tab có dấu nháy, cột trùng và chỉ ghi checkbox/số lượng vào đúng cột đã chọn. Endpoint lấy tab/cột chỉ đọc header và không lưu cấu hình đang nhập.
+
+Đã chạy bản 0.3.2 tại 127.0.0.1:8788, giữ nguyên 4 bài và kết nối Google. Endpoint thực tế đọc được 9 tab, nhận đúng tab key blog với Doc J, folder K, check hoàn tất M, duyệt nội dung L và số lượng ảnh O. Đã kiểm tra trực tiếp trong Chrome việc hiện/ẩn cấu hình OpenAI API và lưu cấu hình ở chế độ ChatGPT thành công. Lượt này không tạo ảnh mới, upload Drive, duyệt ảnh hoặc cập nhật checkbox Sheet; chưa kiểm thử OpenAI Image API, Canva hoặc Cloud thật.
 
 ## Đã thực hiện
 

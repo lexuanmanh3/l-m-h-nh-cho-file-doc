@@ -2,6 +2,10 @@
 
 Chạy **start-local.cmd**, sau đó mở http://127.0.0.1:8788. Cần Windows và Python 3.14. Không cần bật Cloud Billing hoặc nhập OpenAI API key cho chế độ ChatGPT.
 
+## Chọn Sheet và AI
+
+Mở **Cài đặt**, dán link Google Sheet hoặc ID và bấm **Lấy tab & cột**. Chọn tab, cột link Doc, cột folder ảnh, cột check hoàn tất và cách tạo ảnh, rồi bấm **Lưu cấu hình**. Các lựa chọn cột hiển thị chữ cái và tiêu đề lấy từ Sheet thật. Trong **Tùy chọn thêm**, chọn cột duyệt nội dung và cột số lượng ảnh nếu cần; chọn **Không dùng** để bỏ các cột tùy chọn này. Với chế độ OpenAI API, nhập key trong phần AI và đặt giới hạn chi phí trước khi chạy. Cấu hình mới áp dụng cho các bài tiếp nhận sau khi lưu.
+
 ## Tạo ảnh bằng ChatGPT
 
 Chọn cách tạo ảnh **ChatGPT** trong Cấu hình. Tiếp nhận bài từ Sheet hoặc nhập bản nháp thủ công. Lấy prompt phân tích, gửi vào ChatGPT rồi nhập JSON kế hoạch. Mỗi ô ảnh có prompt riêng: tạo một ảnh trong ChatGPT, tải xuống rồi nhập đúng ô. Dashboard xuất WebP 1200 × 675, quality 95, cho xem trước/tải xuống và giữ lịch sử phiên bản.

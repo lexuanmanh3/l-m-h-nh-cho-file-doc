@@ -1,6 +1,8 @@
+import re
 from typing import Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +36,11 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     spreadsheet_id: str = "1vPU6I25KfRhEedF9fBTmu6-BoCifVEqgrTcIqJrALSg"
     sheet_name: str = "key blog"
+    doc_column: str = "Link Doc"
+    folder_column: str = "Hình"
+    check_column: str = "Check hình"
+    content_check_column: str = "Check Content"
+    image_count_column: str = "SL Ảnh"
     max_rows: int = Field(default=1200, ge=2, le=5000)
     generation_mode: Literal["api", "chatgpt"] = "api"
     image_model: str = "gpt-image-2.6-flare"
@@ -53,6 +60,31 @@ class Settings(BaseModel):
     openai_secret: str = "ai-image-openai"
     canva_secret: str = "ai-image-canva"
 
+    @field_validator("sheet_name", "doc_column", "folder_column", "check_column")
+    @classmethod
+    def required_column(cls, value):
+        value = value.strip()
+        if not value or len(value) > 200:
+            raise ValueError("Chọn tab và các cột Doc, folder, check hoàn tất")
+        return value
+
+    @field_validator("content_check_column", "image_count_column")
+    @classmethod
+    def optional_column(cls, value):
+        value = value.strip()
+        if len(value) > 200:
+            raise ValueError("Tên cột quá dài")
+        return value
+
+    @model_validator(mode="after")
+    def separate_columns(self):
+        columns = [self.doc_column, self.folder_column, self.check_column,
+                   self.content_check_column, self.image_count_column]
+        columns = [column.casefold() for column in columns if column]
+        if len(columns) != len(set(columns)):
+            raise ValueError("Mỗi mục phải chọn một cột khác nhau")
+        return self
+
     @field_validator("google_secret", "google_client_secret", "openai_secret", "canva_secret")
     @classmethod
     def valid_secret(cls, value):
@@ -64,9 +96,15 @@ class Settings(BaseModel):
     @field_validator("spreadsheet_id")
     @classmethod
     def valid_sheet_id(cls, value):
-        import re
+        value = value.strip()
+        if value.startswith("https://"):
+            parsed = urlparse(value)
+            match = re.match(r"^/spreadsheets/d/([a-zA-Z0-9_-]+)(?:/|$)", parsed.path)
+            if parsed.hostname != "docs.google.com" or not match:
+                raise ValueError("Dán link Google Sheet hoặc Spreadsheet ID hợp lệ")
+            value = match.group(1)
         if not re.fullmatch(r"[a-zA-Z0-9_-]{20,100}", value):
-            raise ValueError("Nhập Spreadsheet ID, không nhập URL")
+            raise ValueError("Dán link Google Sheet hoặc Spreadsheet ID hợp lệ")
         return value
 
 

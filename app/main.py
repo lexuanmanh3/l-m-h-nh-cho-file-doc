@@ -93,6 +93,11 @@ class SecretBody(StrictBody):
     value: str = Field(min_length=1, max_length=60000, repr=False)
 
 
+class SheetSourceBody(StrictBody):
+    spreadsheet_id: str = Field(min_length=1, max_length=2000)
+    sheet_name: str = Field(default="", max_length=200)
+
+
 class TaskBody(StrictBody):
     job_id: str = Field(pattern=r"^[a-f0-9]{40}$")
     task_id: str = Field(pattern=r"^[a-f0-9]{32}$")
@@ -184,7 +189,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.3.1"}
+        return {"ok": True, "role": env.service_role, "version": "0.3.2"}
 
     @app.get("/")
     def dashboard(request: Request):
@@ -251,6 +256,13 @@ def create_app(env=None, engine=None):
             raise ValueError("Chế độ ChatGPT nhận ảnh thủ công chỉ dùng trên máy local")
         request.app.state.engine.configure(body)
         return {"saved": True}
+
+    @app.post("/api/sheets/schema")
+    def sheet_schema(body: SheetSourceBody, request: Request):
+        engine = request.app.state.engine
+        candidate = Settings.model_validate({**engine.settings().model_dump(),
+                                             "spreadsheet_id": body.spreadsheet_id})
+        return engine.workspace_factory(candidate).schema(body.sheet_name)
 
     @app.post("/api/secrets/{kind}")
     def secret(kind: Literal["google", "openai", "canva"], body: SecretBody, request: Request):

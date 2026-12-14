@@ -21,6 +21,8 @@ Repository ban đầu trống; mã nguồn được xây dựng mới theo yêu 
 
 ## Chạy local + ChatGPT
 
+Trong **Cài đặt**, dán link Google Sheet, bấm **Lấy tab & cột**, chọn tab rồi chọn **Cột link Doc**, **Cột folder ảnh**, **Cột check hoàn tất** và **AI tạo ảnh**. Bấm **Lưu cấu hình** một lần. Danh sách tab/cột được đọc từ Sheet thật; cột check được tích sau khi ảnh đã được duyệt và kiểm tra trên Drive. **Tùy chọn thêm** chứa cột duyệt nội dung và cột số lượng ảnh nếu Sheet có sử dụng. Có thể bỏ hai cột này bằng lựa chọn **Không dùng**. Các bài đã tiếp nhận giữ cấu hình cũ; cấu hình mới áp dụng cho bài tiếp nhận sau đó.
+
 Yêu cầu Windows và Python 3.14. Giải nén project rồi mở **start-local.cmd**. Lần đầu script cài dependencies, khởi động dịch vụ chỉ ở `127.0.0.1:8788` và mở dashboard. Dữ liệu nằm trong `data/`, không được commit. Nếu đã có môi trường:
 
 ```powershell
