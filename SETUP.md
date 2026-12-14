@@ -15,15 +15,13 @@ Google Drive kết nối trong ChatGPT cấp quyền cho cuộc trò chuyện, k
 1. Trong project `thangmaynhanphat` tại Google Cloud Console, bật **Google Sheets API**, **Google Docs API** và **Google Drive API**. Phần mềm local không sử dụng Cloud Run, Firestore hoặc Secret Manager.
 2. Cấu hình Google Auth Platform/OAuth consent với tên ứng dụng và email liên hệ của bạn. Nếu đang Testing, thêm chính tài khoản Google có quyền đọc Sheet/Docs và ghi vào các folder ảnh vào Test users.
 3. Tạo OAuth client loại **Desktop app**, tải JSON client về máy. Không đưa file này lên GitHub hoặc gửi qua chat.
-4. Từ thư mục project, chạy lệnh sau, thay đường dẫn bằng file JSON vừa tải:
+4. Trong dashboard, mở **Cấu hình & API → Đăng nhập bằng Google → Thiết lập đăng nhập lần đầu**. Chọn file JSON OAuth Desktop client vừa tải và bấm **Lưu cấu hình đăng nhập**. Chỉ làm bước này một lần. Không cần tự lấy refresh token hoặc nhập Google OAuth JSON thủ công.
+5. Bấm **Đăng nhập Google** ở đầu trang hoặc trong mục tài khoản. Chọn tài khoản trên trang Google và chấp thuận quyền Sheets, Docs, Drive cùng thông tin tài khoản. Luồng sẽ quay về dashboard, hiển thị email đã xác minh. Không nhập mật khẩu Google vào dashboard.
+6. Chọn **Kiểm tra ngay**. Đăng nhập thành công chỉ xác nhận tài khoản; vẫn cần kiểm tra quyền truy cập Sheet/Docs/folder và các API đã được bật. Chỉ sau đó mới tiếp nhận bài hoặc upload.
 
-```powershell
-.\.venv\Scripts\python.exe -m scripts.google_oauth --client-file "C:\duong-dan\oauth-client.json"
-```
+Ứng dụng sử dụng OAuth code flow với PKCE, state gắn với cookie trình duyệt và nonce OpenID. Refresh token và cấu hình client được mã hóa bằng Windows DPAPI. Không lưu token trong localStorage, không đưa mã callback vào access log. Sau khi tắt/bật ứng dụng, vẫn giữ kết nối đã lưu. Nút **Ngắt kết nối trên máy** tắt tự quét và ngắt credential đang dùng tại máy; không xóa ảnh/tiến độ hoặc tự thu hồi mọi quyền ở tài khoản Google.
 
-Trình duyệt mở trang đăng nhập/cấp quyền Google. Chủ tài khoản tự đăng nhập và chấp thuận. Script lưu OAuth mã hóa bằng Windows DPAPI theo tài khoản Windows hiện tại, không in token. Không cần gcloud auth, Project ID trong .env hoặc Secret Manager cho bản local.
-
-5. Chọn **Kiểm tra kết nối** trong dashboard. Chỉ tiếp tục khi Sheet, Docs và quyền folder đều thành công. Bật tự quét nếu muốn tự tiếp nhận bài đã Check Content; chế độ ChatGPT sẽ chờ bạn tạo kế hoạch/ảnh.
+Nếu cần dùng CLI thay cho dashboard, vẫn có thể chạy `python -m scripts.google_oauth --client-file <file-json>` từ môi trường đã cài. Không cần gcloud auth, Secret Manager hoặc Project ID trong .env cho bản local.
 
 OAuth ở chế độ Testing có thể hết hạn; cần cấp quyền lại hoặc hoàn thiện consent để dùng lâu dài. Tham khảo [Google Sheets Python quickstart](https://developers.google.com/workspace/sheets/api/quickstart/python) cho các bước OAuth Desktop.
 

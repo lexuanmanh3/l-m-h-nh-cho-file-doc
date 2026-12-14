@@ -1,3 +1,4 @@
+param([string]$GoogleClientFile = '', [switch]$ConsumeClientFile)
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repoRoot
@@ -44,5 +45,23 @@ if (-not $running) {
     }
     if (-not $running) { throw ('Khong khoi dong duoc dashboard. Xem log trong ' + $dataPath) }
 }
-Start-Process -FilePath $dashboardUrl
+$landingUrl = $dashboardUrl
+if ($GoogleClientFile) {
+    if ([Version]$health.version -lt [Version]'0.3.0') { throw 'Ung dung cu dang chay. Dong phien cu roi mo lai.' }
+    if (Test-Path -LiteralPath $GoogleClientFile -PathType Leaf) {
+        $clientJson = Get-Content -LiteralPath $GoogleClientFile -Raw -Encoding UTF8
+        $importBody = @{ value = $clientJson } | ConvertTo-Json -Compress
+        Invoke-RestMethod -Uri ($dashboardUrl + '/api/google/client') -Method Post `
+            -ContentType 'application/json; charset=utf-8' -Headers @{ 'X-App-Request' = '1' } `
+            -Body ([System.Text.Encoding]::UTF8.GetBytes($importBody)) -TimeoutSec 15 | Out-Null
+        $clientJson = $null
+        $importBody = $null
+        if ($ConsumeClientFile) { Remove-Item -LiteralPath $GoogleClientFile -ErrorAction Stop }
+    } else {
+        $googleState = Invoke-RestMethod -Uri ($dashboardUrl + '/api/state') -TimeoutSec 5
+        if (-not $googleState.google_login.client_configured) { throw 'Chua co cau hinh Google. Chon file JSON trong dashboard.' }
+    }
+    $landingUrl += '/#google=login'
+}
+Start-Process -FilePath $landingUrl
 Write-Host ('Da mo ' + $dashboardUrl + '. Du lieu local nam trong ' + $dataPath)

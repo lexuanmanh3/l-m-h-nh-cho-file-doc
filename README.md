@@ -41,7 +41,7 @@ Local dùng SQLite/ổ đĩa. Khóa OAuth/API được mã hóa bằng **Windows
 
 ## Google OAuth và tùy chọn API
 
-Google My Drive dùng OAuth của tài khoản có quyền đọc Sheet/Docs và ghi vào folder ảnh. Xem SETUP để tạo OAuth Desktop client và chạy `scripts.google_oauth` không có `--project` nhằm lưu mã hóa local. Script không in token. OAuth Testing có thể hết hạn; cần hoàn thiện consent trước khi vận hành lâu dài.
+Google My Drive dùng OAuth của tài khoản có quyền đọc Sheet/Docs và ghi vào folder ảnh. Bản local có nút **Đăng nhập Google**: thiết lập OAuth Desktop client một lần bằng file JSON, rồi chọn tài khoản/cấp quyền trên trang Google và tự quay về dashboard. Email được xác minh qua OpenID; token/client được mã hóa DPAPI. Có PKCE, state gắn với cookie, nonce và thời hạn 10 phút; không ghi mã callback vào access log. Có thể đổi tài khoản hoặc ngắt kết nối trên máy, không xóa ảnh/tiến độ. Đăng nhập là kết nối Google cho ứng dụng local; dashboard vẫn chỉ truy cập qua loopback, Cloud vẫn dùng IAP. Xem SETUP. OAuth Testing có thể hết hạn; cần hoàn thiện consent trước khi vận hành lâu dài.
 
 OpenAI API chỉ cần khi chọn cách tạo ảnh **OpenAI API**. Nhập key trực tiếp trong dashboard, cấu hình model và ngân sách. Canva là tùy chọn; JSON gồm access_token và có thể thêm refresh_token, client_id, client_secret, expires_at để tự làm mới. Không gửi khóa qua chat hoặc GitHub.
 

@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
+let handledGoogleResult = false;
 const openAISecretOption = $('secret-kind').querySelector('option[value="openai"]');
 const labels = {awaiting_plan:'Chờ kế hoạch ChatGPT',awaiting_image:'Chờ ảnh từ ChatGPT',awaiting_upload:'Đã có ảnh local · chờ upload',planning:'Đang phân tích',processing:'Đang xử lý',awaiting_review:'Chờ duyệt',approved:'Đã duyệt',finalizing:'Kiểm tra cuối',completed:'Hoàn tất',reopening:'Đang mở lại',needs_attention:'Cần xử lý',needs_reconcile:'Cần đối soát',failed:'Lỗi',queued:'Trong hàng đợi',uploading:'Đang upload',archived:'Đã lưu trữ'};
 const money = (micros) => new Intl.NumberFormat('vi-VN',{style:'currency',currency:'USD',maximumFractionDigits:3}).format((micros || 0)/1000000);
@@ -136,6 +137,7 @@ function renderLocalMode(){
   if(manual)$('budget').textContent='Chế độ ChatGPT: không gọi OpenAI API';
   $('dispatch').hidden=local;
   apiSettingsVisibility(manual);
+  renderGoogleLogin();
 }
 function apiSettingsVisibility(manual){
   document.querySelectorAll('[data-api-only]').forEach(node=>node.hidden=manual);
@@ -152,6 +154,53 @@ $('draft-form').addEventListener('submit',event=>{
   event.preventDefault();const form=event.currentTarget;
   const draft=Object.fromEntries(new FormData(form));draft.row=Number(draft.row);
   action(()=>api('/api/local/articles','POST',draft),'Đã nhận bản nháp local. Lấy prompt phân tích để tiếp tục trong ChatGPT.');
+});
+
+function renderGoogleLogin(){
+  const login=state.google_login||{enabled:false};
+  $('google-login-panel').hidden=!login.enabled;
+  $('google-signin-top').hidden=!login.enabled;
+  if(!login.enabled)return;
+  const account=login.account||{};
+  $('google-signin-top').textContent=login.connected?'Tài khoản Google':'Đăng nhập Google';
+  $('google-signin').textContent=login.connected?'Đổi tài khoản Google':'Đăng nhập Google';
+  $('google-disconnect').hidden=!login.connected;
+  $('google-login-status').textContent=login.connected?('Đã kết nối'+(account.email?' · '+account.email:'')+'. Bấm Kiểm tra ngay để xác minh quyền truy cập.'):(login.error||'Chưa đăng nhập Google.');
+  if(!login.client_configured)$('google-client-setup').open=true;
+  if(!handledGoogleResult){
+    const result=new URLSearchParams(window.location.hash.slice(1)).get('google');
+    if(result){
+      handledGoogleResult=true;
+      window.history.replaceState(null,'',window.location.pathname);
+      view('settings');
+      if(result==='login'){signInGoogle();return;}
+      notice(result==='connected'?'Đã đăng nhập Google. Kiểm tra kết nối trước khi đọc bài hoặc upload ảnh.':(login.error||'Đăng nhập chưa thành công; hãy thử lại trong cùng trình duyệt.'),result!=='connected');
+    }
+  }
+}
+function signInGoogle(){
+  if(!state.google_login?.client_configured){
+    view('settings');$('google-client-setup').open=true;
+    notice('Cần chọn file cấu hình OAuth Desktop của Google một lần. Sau đó bạn chỉ cần bấm Đăng nhập Google.',true);
+    return;
+  }
+  action(async()=>{
+    const result=await api('/api/google/login','POST',{});
+    window.location.assign(result.authorization_url);
+  });
+}
+$('google-signin').addEventListener('click',signInGoogle);
+$('google-signin-top').addEventListener('click',()=>{
+  if(state.google_login?.connected)view('settings');else signInGoogle();
+});
+$('google-client-save').addEventListener('click',()=>action(async()=>{
+  const file=$('google-client-file').files[0];
+  if(!file||file.size>60000)throw new Error('Chọn file JSON OAuth Desktop của Google, tối đa 60 KB.');
+  await api('/api/google/client','POST',{value:await file.text()});
+  $('google-client-file').value='';$('google-client-setup').open=false;
+},'Đã lưu cấu hình. Bấm Đăng nhập Google để chọn tài khoản và cấp quyền.'));
+$('google-disconnect').addEventListener('click',()=>{
+  if(window.confirm('Ngắt kết nối Google trên máy này và tắt tự quét? Ảnh và tiến độ được giữ nguyên. Quyền đã cấp trên Google có thể quản lý trong tài khoản Google của bạn.'))action(()=>api('/api/google/disconnect','POST',{}),'Đã ngắt kết nối trên máy và tắt tự quét.');
 });
 
 

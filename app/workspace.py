@@ -85,6 +85,8 @@ class Workspace:
 
     def api(self, service, version):
         data = json.loads(self.vault.read(self.settings.google_secret))
+        if not all(data.get(key) for key in ("client_id", "client_secret", "refresh_token")):
+            raise ValueError("Chưa đăng nhập Google hoặc đã ngắt kết nối; đăng nhập lại trong dashboard")
         credentials = Credentials(token=None, refresh_token=data["refresh_token"],
                                   token_uri="https://oauth2.googleapis.com/token", client_id=data["client_id"],
                                   client_secret=data["client_secret"], scopes=SCOPES)

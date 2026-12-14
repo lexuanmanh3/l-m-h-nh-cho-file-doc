@@ -36,3 +36,9 @@ Các lớp FakeWorkspace, FakeAI và FakeCanva trong tests chỉ mô phỏng. Te
 ## Điều kiện nghiệm thu API
 
 Mỗi bài cần có biên nhận kế hoạch AI, số ảnh do AI chọn, một Image API request riêng cho mỗi ảnh, ảnh WebP đọc được đúng kích thước và chất lượng mã hóa, Drive ID đúng folder và checksum, phiên bản Canva nếu bật, người duyệt và thời gian duyệt. Chỉ sau bước kiểm tra cuối mới ghi Check hình TRUE. Lưu lỗi thực tế và đối soát hóa đơn/usage trước khi mở rộng số bài.
+
+## Đăng nhập Google trong dashboard
+
+Bổ sung kiểm thử OAuth: URL Google thật có PKCE S256/state/nonce, loopback redirect; token exchange giả lập; cookie browser/state/origin/nonce sai; hết phiên/hủy/thiếu quyền/thiếu refresh token; danh tính chưa xác minh; callback chạy lại; ngắt kết nối trong lúc đổi token; chặn endpoint tùy ý trong client JSON; không trả token hoặc dữ liệu bí mật trong lỗi validation; xóa mã callback khỏi access log; giữ nguyên dữ liệu ảnh. 67 tests Windows đạt sau thay đổi này.
+
+Chưa thể xác nhận đăng nhập Google thật khi chưa tạo OAuth Desktop client và người dùng chưa chấp thuận trên trang Google. Test có token giả lập không thay thế bước này.

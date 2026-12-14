@@ -7,13 +7,15 @@ from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Environment, PILOT_ROWS, Settings
 from app import chatgpt
 from app.engine import Conflict, Engine, find_version
+from app.google_login import COOKIE, LIFETIME, GoogleLogin, LoginError
 from app.media import MAX_BYTES, CloudArtifacts, LocalArtifacts
 from app.providers import CanvaProvider, ImagePlan, OpenAIProvider, SafeRetry
 from app.queue import CloudQueue
@@ -47,7 +49,8 @@ def authenticate(request, env):
         host = request.url.hostname
         if host not in {"127.0.0.1", "localhost", "testserver"}:
             raise HTTPException(403, "Chế độ local chỉ cho phép truy cập qua localhost")
-        return "local-reviewer"
+        login = getattr(request.app.state, "google_login", None)
+        return login.status()["account"].get("email", "local-reviewer") if login else "local-reviewer"
     try:
         if request.url.path.startswith("/worker/"):
             token = request.headers.get("authorization", "").removeprefix("Bearer ")
@@ -113,6 +116,7 @@ def create_app(env=None, engine=None):
     @asynccontextmanager
     async def lifespan(app):
         app.state.engine = engine or services(env)
+        app.state.google_login = GoogleLogin(app.state.engine) if env.app_env == "development" else None
         background = (asyncio.create_task(local_automation(app))
                       if env.app_env == "development" and engine is None else None)
         yield
@@ -128,6 +132,12 @@ def create_app(env=None, engine=None):
     async def protect(request: Request, call_next):
         path = request.url.path
         try:
+            if path == "/" and any(key in request.query_params for key in ("code", "state", "error")):
+                params = request.query_params
+                request.state.google_callback = {key: params.get(key, "") for key in ("code", "state", "error")}
+                request.state.google_callback_invalid = any(len(params.getlist(key)) > 1 for key in ("code", "state", "error"))
+                # The route uses request.state; remove codes/state from ASGI access-log URLs.
+                request.scope["query_string"] = b""
             if path != "/healthz":
                 worker = path.startswith("/worker/")
                 if env.app_env == "production" and worker != (env.service_role == "worker"):
@@ -147,7 +157,7 @@ def create_app(env=None, engine=None):
         except HTTPException as exc:
             response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
         response.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
-                                 "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
+                                 "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
                                  "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; "
                                  "script-src 'self'; style-src 'self'; frame-ancestors 'none'; "
                                  "base-uri 'self'; form-action 'self'"})
@@ -161,6 +171,11 @@ def create_app(env=None, engine=None):
     async def value_handler(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_handler(request, exc):
+        # Validation responses must not echo OAuth client secrets or API-key inputs.
+        return JSONResponse({"detail": "Dữ liệu chưa hợp lệ; kiểm tra loại và giới hạn của các trường"}, status_code=422)
+
     @app.exception_handler(Exception)
     async def error_handler(request, exc):
         log.error("request_failed method=%s path=%s error_type=%s", request.method, request.url.path,
@@ -169,11 +184,47 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.2.0"}
+        return {"ok": True, "role": env.service_role, "version": "0.3.0"}
 
     @app.get("/")
-    def dashboard():
+    def dashboard(request: Request):
+        parameters = getattr(request.state, "google_callback", None)
+        if parameters is not None:
+            login = request.app.state.google_login
+            if not login:
+                raise HTTPException(404)
+            try:
+                if request.state.google_callback_invalid:
+                    raise LoginError("Tham số đăng nhập bị trùng; vui lòng thử lại")
+                login.complete(parameters, request.cookies.get(COOKIE, ""), str(request.base_url))
+            except LoginError:
+                return RedirectResponse("/#google=error", status_code=303)
+            response = RedirectResponse("/#google=connected", status_code=303)
+            response.delete_cookie(COOKIE, path="/")
+            return response
         return FileResponse(STATIC / "index.html")
+
+    def local_google(request):
+        if env.app_env != "development":
+            raise HTTPException(404)
+        return request.app.state.google_login
+
+    @app.post("/api/google/client")
+    def google_client(body: SecretBody, request: Request):
+        local_google(request).configure(body.value)
+        return {"saved": True}
+
+    @app.post("/api/google/login")
+    def google_login(request: Request):
+        url, cookie = local_google(request).start(str(request.base_url))
+        response = JSONResponse({"authorization_url": url})
+        response.set_cookie(COOKIE, cookie, max_age=LIFETIME, httponly=True, samesite="lax", path="/")
+        return response
+
+    @app.post("/api/google/disconnect")
+    def google_disconnect(request: Request):
+        local_google(request).disconnect()
+        return {"disconnected": True}
 
     @app.get("/api/state")
     def state(request: Request):
@@ -191,6 +242,7 @@ def create_app(env=None, engine=None):
                 "automation": engine.store.get("automation/scanner") or {"status": "idle"},
                 "reviewer": request.state.reviewer, "cloud_project": env.google_cloud_project,
                 "secret_storage": "secret-manager" if env.app_env == "production" else "windows-dpapi",
+                "google_login": request.app.state.google_login.status() if request.app.state.google_login else {"enabled": False},
                 "pilot_rows": PILOT_ROWS}
 
     @app.put("/api/settings")
