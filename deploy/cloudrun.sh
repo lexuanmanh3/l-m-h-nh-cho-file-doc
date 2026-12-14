@@ -41,7 +41,7 @@ for ACCOUNT in "$WEB_SA" "$WORKER_SA"; do
   gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$ACCOUNT" --role=roles/storage.objectViewer >/dev/null
 done
 gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$WORKER_SA" --role=roles/storage.objectCreator >/dev/null
-for SECRET in ai-image-google-oauth ai-image-openai ai-image-canva; do
+for SECRET in ai-image-google-oauth ai-image-openai; do
   gcloud secrets describe "$SECRET" >/dev/null 2>&1 || gcloud secrets create "$SECRET" --replication-policy=automatic
   for ACCOUNT in "$WEB_SA" "$WORKER_SA"; do
     for ROLE in roles/secretmanager.secretAccessor roles/secretmanager.secretVersionAdder; do

@@ -2,7 +2,7 @@
 
 Ứng dụng hỗ trợ local + ChatGPT hoặc OpenAI API, xử lý ảnh độc lập từ Google Docs, quản lý tiến độ và duyệt ảnh bằng dashboard tiếng Việt. Google Sheet SnapSave và tab `key blog` đã được đặt làm cấu hình mặc định.
 
-**Trạng thái: bản triển khai ban đầu, chưa được xác nhận production. Chưa chạy OpenAI Image API, Canva API hoặc triển khai Google Cloud thật.** Kiểm thử giả lập không thay thế kiểm thử API thực tế. Xem [TESTING.md](TESTING.md).
+**Trạng thái: bản triển khai ban đầu, chưa được xác nhận production. Chưa chạy OpenAI Image API hoặc triển khai Google Cloud thật.** Kiểm thử giả lập không thay thế kiểm thử API thực tế. Xem [TESTING.md](TESTING.md).
 
 Repository ban đầu trống; mã nguồn được xây dựng mới theo yêu cầu. Không có bản MVP cũ để kế thừa.
 
@@ -16,7 +16,8 @@ Repository ban đầu trống; mã nguồn được xây dựng mới theo yêu 
 - Upload vào folder thực tế trong cột Hình. Dùng Drive file ID cấp trước, tên file có version ID, kiểm tra lại bytes, checksum, MIME và folder sau upload. Không dùng `files.update` hoặc `files.delete` cho ảnh.
 - Giữ phiên bản ảnh cũ, preview, ALT, lý do tạo ảnh, prompt, lịch sử duyệt, nhật ký tác vụ và sổ dự phòng API.
 - Có chế độ tự quét Sheet: nhận bài đã Check Content, chưa Check hình, tự đọc Doc và đưa vào pipeline tạo ảnh. Mặc định tắt; phạm vi ban đầu chỉ gồm 4 dòng chạy thử. Không tự duyệt ảnh.
-- Tạo thiết kế Canva riêng cho từng ảnh khi bật Canva. Không sửa một thiết kế chung hoặc thêm trang vào design có sẵn.
+- Không dùng Canva. Mỗi ảnh được dựng lại từ dữ liệu điểm ảnh rồi lưu WebP, không mang theo metadata của file nguồn (EXIF, XMP, ICC, C2PA). Việc này chỉ xóa metadata trong file, không bảo đảm công cụ nhận diện ảnh AI không phát hiện.
+- Tên file theo slug của ảnh: `slug.webp`; phiên bản tạo lại là `slug-2.webp`, `slug-3.webp`. Nếu folder đã có file trùng tên, số tiếp theo được dùng.
 - Chỉ ghi boolean `TRUE` vào Check hình và cập nhật SL Ảnh sau khi toàn bộ phiên bản đang chọn đã được người dùng duyệt, file trên Drive đã được kiểm tra lại và nguồn Doc/folder vẫn khớp.
 
 ## Chạy local + ChatGPT
@@ -45,9 +46,9 @@ Local dùng SQLite/ổ đĩa. Khóa OAuth/API được mã hóa bằng **Windows
 
 Google My Drive dùng OAuth của tài khoản có quyền đọc Sheet/Docs và ghi vào folder ảnh. Bản local có nút **Đăng nhập Google**: thiết lập OAuth Desktop client một lần bằng file JSON, rồi chọn tài khoản/cấp quyền trên trang Google và tự quay về dashboard. Email được xác minh qua OpenID; token/client được mã hóa DPAPI. Có PKCE, state gắn với cookie, nonce và thời hạn 10 phút; không ghi mã callback vào access log. Có thể đổi tài khoản hoặc ngắt kết nối trên máy, không xóa ảnh/tiến độ. Đăng nhập là kết nối Google cho ứng dụng local; dashboard vẫn chỉ truy cập qua loopback, Cloud vẫn dùng IAP. Xem SETUP. OAuth Testing có thể hết hạn; cần hoàn thiện consent trước khi vận hành lâu dài.
 
-OpenAI API chỉ cần khi chọn cách tạo ảnh **OpenAI API**. Nhập key trực tiếp trong dashboard, cấu hình model và ngân sách. Canva là tùy chọn; JSON gồm access_token và có thể thêm refresh_token, client_id, client_secret, expires_at để tự làm mới. Không gửi khóa qua chat hoặc GitHub.
+OpenAI API chỉ cần khi chọn cách tạo ảnh **OpenAI API**. Nhập key trực tiếp trong dashboard, cấu hình model và ngân sách. Không gửi khóa qua chat hoặc GitHub.
 
-Trên Cloud, script bootstrap tạo các secret rỗng `ai-image-google-oauth`, `ai-image-openai`, `ai-image-canva`, cấp quyền tối thiểu cho runtime. Chạy OAuth với `--project YOUR_PROJECT_ID` để lưu refresh token vào Secret Manager. Các giá trị nhập từ dashboard Cloud tạo phiên bản secret mới. Không sử dụng service account key JSON dài hạn.
+Trên Cloud, script bootstrap tạo các secret rỗng `ai-image-google-oauth`, `ai-image-openai`, cấp quyền tối thiểu cho runtime. Chạy OAuth với `--project YOUR_PROJECT_ID` để lưu refresh token vào Secret Manager. Các giá trị nhập từ dashboard Cloud tạo phiên bản secret mới. Không sử dụng service account key JSON dài hạn.
 
 ## Ngân sách và retry
 
@@ -87,7 +88,7 @@ Có thể bỏ tham số để script hỏi Project ID/Project Number và email.
 
 Dashboard không mở public: web dùng IAP và kiểm tra JWT/email allowlist; worker dùng IAM và kiểm tra OIDC đúng task service account. Lần bật IAP đầu tiên ở project cá nhân/không thuộc organization có thể cần thiết lập OAuth qua Cloud Console theo [hướng dẫn IAP cho Cloud Run](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run). Dừng tại lỗi cụ thể và hoàn tất bước này trước khi chạy lại; không bỏ IAP để né lỗi.
 
-Các secret được tạo rỗng; mở dashboard sau triển khai để nhập giá trị. Nếu dùng tên secret khác, tạo và cấp quyền trên đúng tên đó. Script không tạo OAuth client hoặc Canva integration thay người dùng.
+Các secret được tạo rỗng; mở dashboard sau triển khai để nhập giá trị. Nếu dùng tên secret khác, tạo và cấp quyền trên đúng tên đó. Script không tạo OAuth client thay người dùng.
 
 **Chưa chạy script này trên Cloud thật.** Chỉ đưa vào vận hành sau khi hoàn tất checklist API dưới đây. Thử nghiệm Cloud đầu tiên phải được coi là staging; không gọi nó là production đã được xác minh.
 
@@ -95,7 +96,7 @@ Các secret được tạo rỗng; mở dashboard sau triển khai để nhập 
 
 Các dòng mặc định: `176, 181, 278, 283`. Tên và folder được đọc lại từ Sheet thật; không dựa vào cache cuộc trò chuyện.
 
-1. Lưu secret, kiểm tra quyền Google; bật Canva nếu cần kiểm thử Canva trong pipeline.
+1. Lưu secret, kiểm tra quyền Google.
 2. Cấu hình đúng model, ngân sách và mức dự phòng.
 3. Tiếp nhận 4 dòng. Ứng dụng yêu cầu Check Content là TRUE, Check hình chưa được tích và folder hợp lệ. AI quyết định số ảnh cho từng bài.
 4. Local: dùng Chạy tác vụ local tiếp theo cho mỗi tác vụ. Cloud: Cloud Tasks xử lý độc lập.
@@ -126,4 +127,3 @@ Không có bộ phát hiện collage tự động có thể bảo đảm tuyệt
 - [Google Sheets smart chips](https://developers.google.com/workspace/sheets/api/guides/chips)
 - [Cloud Run với Cloud Tasks](https://docs.cloud.google.com/run/docs/triggering/using-tasks)
 - [Xác minh JWT của IAP](https://docs.cloud.google.com/iap/docs/signed-headers-howto)
-- [Canva REST APIs](https://www.canva.dev/docs/apps/rest-apis/)

@@ -33,14 +33,29 @@ def find_version(job, version_id):
     raise ValueError("Không tìm thấy phiên bản ảnh")
 
 
+def file_name(job, version_id, taken=()):
+    """Name the Drive file after the image slug: slug.webp, then slug-2.webp, slug-3.webp for newer versions."""
+    slot, version = find_version(job, version_id)
+    slug = version["brief"]["slug"]
+    taken = {name.casefold() for name in taken}
+    taken |= {(v.get("file_name") or v.get("drive", {}).get("name", "")).casefold()
+              for s in job["slots"] for v in s["versions"] if v["id"] != version_id}
+    number = next(i for i, v in enumerate(slot["versions"]) if v["id"] == version_id) + 1
+    while True:
+        name = f"{slug}.webp" if number == 1 else f"{slug}-{number}.webp"
+        if name.casefold() not in taken:
+            return name
+        number += 1
+
+
 def active_versions(job):
     return [next(v for v in slot["versions"] if v["id"] == slot["active"]) for slot in job["slots"]]
 
 
 class Engine:
-    def __init__(self, store, artifacts, vault, workspace_factory, openai_factory, canva_factory, queue=None):
+    def __init__(self, store, artifacts, vault, workspace_factory, openai_factory, queue=None):
         self.store, self.artifacts, self.vault = store, artifacts, vault
-        self.workspace_factory, self.openai_factory, self.canva_factory = workspace_factory, openai_factory, canva_factory
+        self.workspace_factory, self.openai_factory = workspace_factory, openai_factory
         self.queue = queue
 
     def settings(self):
@@ -160,8 +175,7 @@ class Engine:
                 return result
             # Check access before accepting articles; secret values never enter persistent scan state.
             for name in [settings.google_secret] + (
-                    [settings.openai_secret] if settings.generation_mode == "api" else []) + (
-                    [settings.canva_secret] if settings.canva_enabled else []):
+                    [settings.openai_secret] if settings.generation_mode == "api" else []):
                 try:
                     self.vault.read(name)
                 except Exception as exc:
@@ -457,14 +471,16 @@ class Engine:
             file_id = workspace.new_file_id()
             update(lambda j: find_version(j, version["id"])[1].update(drive_id=file_id))
         latest = find_version(self.job(job["id"]), version["id"])[1]
-        name = f"{version['brief']['slug']}-{version['id'][:12]}.webp"
+        if not latest.get("file_name") and not latest.get("drive"):
+            taken = {f.get("name", "") for f in workspace.files(job["source"]["folder_id"])}
+            chosen = file_name(self.job(job["id"]), version["id"], taken)
+            update(lambda j: find_version(j, version["id"])[1].update(file_name=chosen))
+        name = find_version(self.job(job["id"]), version["id"])[1].get("file_name", "")
         if not latest.get("drive"):
             drive = workspace.upload(latest["drive_id"], job["source"]["folder_id"], name, data,
                                      {"job_id": job["id"], "version_id": version["id"],
                                       "sha256": checks["sha256"], "alt": version["brief"]["alt"]})
             update(lambda j: find_version(j, version["id"])[1].update(drive=drive))
-        if settings.canva_enabled:
-            self.canva(job, task, version["id"], settings, data, name, update)
 
         def ready(current):
             _, v = find_version(current, version["id"])
@@ -473,36 +489,6 @@ class Engine:
                 v["status"] in {"awaiting_review", "approved"} for v in active_versions(current)) else "processing"
             current["error"] = ""
         update(ready)
-
-    def canva(self, job, task, version_id, settings, data, name, update):
-        provider = self.canva_factory(settings)
-        version = find_version(self.job(job["id"]), version_id)[1]
-
-        def phase(name):
-            def change(current):
-                next(t for t in current["tasks"] if t["id"] == task["id"])["external_pending"] = name
-            update(change)
-        if not version.get("canva_upload_id"):
-            current_task = next(t for t in self.job(job["id"])["tasks"] if t["id"] == task["id"])
-            if current_task["external_pending"]:
-                raise Ambiguous("Lượt upload Canva trước chưa rõ kết quả")
-            phase("canva_upload")
-            upload_id = provider.upload(name, data)
-            update(lambda j: find_version(j, version_id)[1].update(canva_upload_id=upload_id))
-            phase("")
-        version = find_version(self.job(job["id"]), version_id)[1]
-        if not version.get("canva_asset_id"):
-            asset_id = provider.poll(version["canva_upload_id"])
-            update(lambda j: find_version(j, version_id)[1].update(canva_asset_id=asset_id))
-        version = find_version(self.job(job["id"]), version_id)[1]
-        if not version.get("canva"):
-            current_task = next(t for t in self.job(job["id"])["tasks"] if t["id"] == task["id"])
-            if current_task["external_pending"]:
-                raise Ambiguous("Lượt tạo design Canva trước chưa rõ kết quả")
-            phase("canva_design")
-            design = provider.design(version["canva_asset_id"], version["brief"]["slug"])
-            update(lambda j: find_version(j, version_id)[1].update(canva=design))
-            phase("")
 
     def approve(self, ident, version_id, sha256, reviewer):
         job = self.job(ident)
@@ -633,8 +619,6 @@ class Engine:
                    if task["kind"] == "image" else b"idempotent")
         if task.get("external_pending") and not receipt:
             raise Conflict("Chưa có biên nhận kết quả. Tạo phiên bản mới sau khi đối soát, không retry tự động")
-        if task.get("external_pending", "").startswith("canva"):
-            raise Conflict("Canva có kết quả chưa rõ. Cần đối soát asset/design trước khi tạo phiên bản mới")
 
         def recover(current):
             item = next(t for t in current["tasks"] if t["id"] == task_id)

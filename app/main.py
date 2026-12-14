@@ -17,7 +17,7 @@ from app import chatgpt
 from app.engine import Conflict, Engine, find_version
 from app.google_login import COOKIE, LIFETIME, GoogleLogin, LoginError
 from app.media import MAX_BYTES, CloudArtifacts, LocalArtifacts
-from app.providers import CanvaProvider, ImagePlan, OpenAIProvider, SafeRetry
+from app.providers import ImagePlan, OpenAIProvider, SafeRetry
 from app.queue import CloudQueue
 from app.secrets import LocalVault, SecretVault, validate_secret_input
 from app.store import FirestoreStore, SQLiteStore
@@ -39,7 +39,7 @@ def services(env):
         from app.store import save
         save(store, "config/settings", Settings(generation_mode="chatgpt").model_dump())
     return Engine(store, artifacts, vault, lambda s: Workspace(s, vault), lambda s: OpenAIProvider(s, vault),
-                  lambda s: CanvaProvider(s, vault, store), CloudQueue(env) if cloud else None)
+                  CloudQueue(env) if cloud else None)
 
 
 def authenticate(request, env):
@@ -189,7 +189,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.3.2"}
+        return {"ok": True, "role": env.service_role, "version": "0.4.0"}
 
     @app.get("/")
     def dashboard(request: Request):
@@ -265,7 +265,7 @@ def create_app(env=None, engine=None):
         return engine.workspace_factory(candidate).schema(body.sheet_name)
 
     @app.post("/api/secrets/{kind}")
-    def secret(kind: Literal["google", "openai", "canva"], body: SecretBody, request: Request):
+    def secret(kind: Literal["google", "openai"], body: SecretBody, request: Request):
         engine = request.app.state.engine
         name = getattr(engine.settings(), kind + "_secret")
         engine.vault.write(name, validate_secret_input(kind, body.value))
@@ -288,7 +288,6 @@ def create_app(env=None, engine=None):
         except Exception as exc:
             result.append({"service": "Google Workspace", "ok": False, "detail": type(exc).__name__})
         optional = ([] if settings.generation_mode == "chatgpt" else [("OpenAI", settings.openai_secret)])
-        optional += [("Canva", settings.canva_secret)] if settings.canva_enabled else []
         for name, secret_name in optional:
             try:
                 engine.vault.read(secret_name)

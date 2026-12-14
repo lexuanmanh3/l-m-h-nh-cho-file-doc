@@ -66,13 +66,12 @@
     <div class="two-col"><label>Dòng cuối cần đọc<input name="max_rows" type="number" min="2" max="5000" required></label><label>Tối đa ảnh mỗi bài<input name="max_images" type="number" min="1" max="12" required></label></div>
     <label class="check"><input name="auto_scan_enabled" type="checkbox"> Tự tiếp nhận bài chưa hoàn tất mỗi 5 phút</label>
     <div class="two-col"><label>Phạm vi tự động<select name="auto_scan_scope"><option value="pilot">4 bài chạy thử</option><option value="all">Tất cả bài đủ điều kiện</option></select></label><label>Số bài tối đa mỗi lượt<input name="auto_scan_batch_size" type="number" min="1" max="5" required></label></div>
-    <label class="check"><input name="canva_enabled" type="checkbox"> Tạo thiết kế Canva riêng cho mỗi ảnh</label>
   </details>
   <div class="settings-save"><button class="primary" type="submit">Lưu cấu hình</button><span>Ảnh đầu ra: WebP · 1200 × 675</span></div>
 </form>
 <details class="connection-options"><summary>Kết nối nâng cao</summary>
   <p id="cloud-project" class="help"></p><p class="help" id="secret-help">Giá trị đã lưu sẽ không hiển thị lại.</p>
-  <form id="secret-form"><label>Dịch vụ<select id="secret-kind"><option value="google">Google OAuth JSON</option><option value="openai">OpenAI API key</option><option value="canva">Canva OAuth JSON</option></select></label><label>Thông tin kết nối<textarea id="secret-value" rows="5" autocomplete="off" spellcheck="false" required></textarea></label><p class="help">Google: client_id, client_secret, refresh_token. Canva: access_token và thông tin làm mới nếu có.</p><button type="submit" class="secondary">Lưu kết nối</button></form>
+  <form id="secret-form"><label>Dịch vụ<select id="secret-kind"><option value="google">Google OAuth JSON</option><option value="openai">OpenAI API key</option></select></label><label>Thông tin kết nối<textarea id="secret-value" rows="5" autocomplete="off" spellcheck="false" required></textarea></label><p class="help">Google: client_id, client_secret, refresh_token.</p><button type="submit" class="secondary">Lưu kết nối</button></form>
 </details>
 </div></section>
 <footer>SnapSave Image Automation <span>Ảnh độc lập. Lịch sử đầy đủ. Duyệt trước khi hoàn tất.</span></footer></main>

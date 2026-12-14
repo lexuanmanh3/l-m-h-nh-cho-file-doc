@@ -19,7 +19,7 @@ def main():
     except DefaultCredentialsError:
         report["checks"].append({"service": "Google ADC", "ok": False, "reason": "Chưa đăng nhập ADC"})
     engine = services(Environment())
-    for name in ["google", "openai", "canva"]:
+    for name in ["google", "openai"]:
         try:
             engine.vault.read(getattr(engine.settings(), name + "_secret"))
             report["checks"].append({"service": name, "secret_accessible": True})

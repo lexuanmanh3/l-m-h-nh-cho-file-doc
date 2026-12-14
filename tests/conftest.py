@@ -94,23 +94,12 @@ class FakeAI:
         return png(), {"request_id": "test-image", "usage": {"total_tokens": 20}}
 
 
-class FakeCanva:
-    def upload(self, name, data):
-        return "upload-1"
-
-    def poll(self, upload_id):
-        return "asset-1"
-
-    def design(self, asset_id, title):
-        return {"id": "design-1", "url": "https://www.canva.com/design/design-1/edit"}
-
-
 @pytest.fixture
 def system(tmp_path):
     workspace, ai, vault = FakeWorkspace(), FakeAI(), FakeVault()
     store = SQLiteStore(tmp_path / "state.db")
     artifacts = LocalArtifacts(tmp_path / "artifacts")
-    engine = Engine(store, artifacts, vault, lambda s: workspace, lambda s: ai, lambda s: FakeCanva())
+    engine = Engine(store, artifacts, vault, lambda s: workspace, lambda s: ai)
     engine.configure(Settings(monthly_budget_micros=5_000_000, planner_reserve_micros=10_000,
                               image_reserve_micros=100_000))
     return SimpleNamespace(engine=engine, workspace=workspace, ai=ai, vault=vault, store=store,

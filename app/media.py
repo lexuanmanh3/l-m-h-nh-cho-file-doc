@@ -24,8 +24,10 @@ def webp(data):
         source = ImageOps.exif_transpose(source).convert("RGB")
         # Resize the entire independently generated picture. Never split or crop a collage.
         image = ImageOps.pad(source, (1200, 675), method=Image.Resampling.LANCZOS, color="white")
+        # Rebuild from raw pixels so no EXIF, XMP, ICC or C2PA data from the source file is carried over.
+        clean = Image.frombytes("RGB", image.size, image.tobytes())
         output = io.BytesIO()
-        image.save(output, format="WEBP", quality=95, method=6)
+        clean.save(output, format="WEBP", quality=95, method=6, exif=b"", xmp=b"", icc_profile=None)
     result = output.getvalue()
     validate(result)
     return result

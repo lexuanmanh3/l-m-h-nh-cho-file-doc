@@ -4,7 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app.engine import Conflict, active_versions
+from app.config import Settings
+from app.engine import Conflict, active_versions, file_name
 from app.providers import Ambiguous, SafeRetry
 from app.store import save
 from conftest import generate_all, png, run_next
@@ -177,10 +178,27 @@ def test_outbox_persists_when_queue_submission_fails(system):
     assert queue.calls == [job["tasks"][0]["id"]]
 
 
-def test_canva_optional_and_each_image_has_separate_design(system):
-    system.engine.configure(system.engine.settings().model_copy(update={"canva_enabled": True}))
+def test_drive_files_are_named_by_slug(system):
     ident = generate_all(system)
-    assert all(v.get("canva") for v in active_versions(system.engine.job(ident)))
+    job = system.engine.job(ident)
+    for version in active_versions(job):
+        assert version["file_name"] == version["brief"]["slug"] + ".webp"
+        assert version["drive"]["name"] == version["file_name"]
+
+
+def test_file_name_numbers_new_versions_and_skips_taken_names():
+    job = {"slots": [{"active": "b", "versions": [
+        {"id": "a", "brief": {"slug": "anh-bia"}, "file_name": "anh-bia.webp"},
+        {"id": "b", "brief": {"slug": "anh-bia"}}]}]}
+    assert file_name(job, "b") == "anh-bia-2.webp"
+    assert file_name(job, "b", {"Anh-Bia-2.webp"}) == "anh-bia-3.webp"
+    assert file_name(job, "a", {"anh-bia.webp"}) == "anh-bia-2.webp"
+
+
+def test_legacy_canva_settings_are_ignored():
+    settings = Settings.model_validate({**Settings().model_dump(), "canva_enabled": True,
+                                        "canva_secret": "ai-image-canva"})
+    assert "canva_enabled" not in settings.model_dump()
 
 
 def test_no_secret_values_in_state(system):
