@@ -22,3 +22,16 @@ jobs:
           trap 'docker logs image-smoke; docker stop image-smoke' EXIT
           curl --fail --silent --show-error --retry 20 --retry-delay 2 --retry-max-time 60 --retry-all-errors http://127.0.0.1:8787/healthz
           curl --fail --silent --show-error http://127.0.0.1:8787/api/state
+  launcher-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m venv .venv
+      - name: Windows PowerShell launcher contract
+        run: .\tests\test-start-local.ps1

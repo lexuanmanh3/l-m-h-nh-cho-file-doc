@@ -49,7 +49,9 @@ $landingUrl = $dashboardUrl
 if ($GoogleClientFile) {
     if ([Version]$health.version -lt [Version]'0.3.0') { throw 'Ung dung cu dang chay. Dong phien cu roi mo lai.' }
     if (Test-Path -LiteralPath $GoogleClientFile -PathType Leaf) {
-        $clientJson = Get-Content -LiteralPath $GoogleClientFile -Raw -Encoding UTF8
+        # Windows PowerShell 5.1 adds file metadata to Get-Content strings, which
+        # ConvertTo-Json serializes as an object. Read a plain .NET string.
+        $clientJson = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $GoogleClientFile).ProviderPath, [System.Text.Encoding]::UTF8)
         $importBody = @{ value = $clientJson } | ConvertTo-Json -Compress
         Invoke-RestMethod -Uri ($dashboardUrl + '/api/google/client') -Method Post `
             -ContentType 'application/json; charset=utf-8' -Headers @{ 'X-App-Request' = '1' } `

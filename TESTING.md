@@ -42,3 +42,7 @@ Mỗi bài cần có biên nhận kế hoạch AI, số ảnh do AI chọn, mộ
 Bổ sung kiểm thử OAuth: URL Google thật có PKCE S256/state/nonce, loopback redirect; token exchange giả lập; cookie browser/state/origin/nonce sai; hết phiên/hủy/thiếu quyền/thiếu refresh token; danh tính chưa xác minh; callback chạy lại; ngắt kết nối trong lúc đổi token; chặn endpoint tùy ý trong client JSON; không trả token hoặc dữ liệu bí mật trong lỗi validation; xóa mã callback khỏi access log; giữ nguyên dữ liệu ảnh. 67 tests Windows đạt sau thay đổi này.
 
 Chưa thể xác nhận đăng nhập Google thật khi chưa tạo OAuth Desktop client và người dùng chưa chấp thuận trên trang Google. Test có token giả lập không thay thế bước này.
+
+## Launcher trên Windows PowerShell 5.1
+
+Sửa lỗi Get-Content -Raw gắn metadata vào chuỗi, làm ConvertTo-Json gửi value thành object và endpoint nhập client trả HTTP 422. Launcher dùng File.ReadAllText để tạo chuỗi .NET thuần. tests/test-start-local.ps1 chạy launcher thật với backend/trình duyệt giả lập, kiểm tra payload UTF-8, chỉ xóa file thiết lập khi lưu thành công, giữ file khi lỗi và dùng lại cấu hình đã lưu. CI có job Windows riêng chạy PowerShell 5.1. Đã gửi cấu hình hợp lệ đến ứng dụng local đang chạy và xác nhận saved=true/client_configured=true; bước chấp thuận tài khoản Google vẫn do người dùng thực hiện.
