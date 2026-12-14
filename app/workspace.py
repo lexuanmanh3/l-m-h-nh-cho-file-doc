@@ -205,8 +205,26 @@ class Workspace:
         api = self.api("drive", "v3").files()
         meta = api.get(fileId=file_id, fields="id,parents,mimeType,trashed,size,md5Checksum",
                        supportsAllDrives=True).execute(num_retries=3)
-        if meta.get("trashed") or meta.get("mimeType") != "image/webp" or folder_id not in meta.get("parents", []):
-            raise ValueError("Ảnh Drive sai folder, định dạng hoặc đã bị xóa")
+        if meta.get("trashed"):
+            raise ValueError("Ảnh Drive đã nằm trong thùng rác; chưa thể duyệt")
+        if meta.get("mimeType") != "image/webp":
+            raise ValueError("Drive chưa trả về định dạng image/webp; chưa thể duyệt")
+        parents = meta.get("parents")
+        if parents and folder_id not in parents:
+            raise ValueError("Ảnh Drive không nằm trong folder đích; chưa thể duyệt")
+        if not parents:
+            # Shared-folder parents can be omitted for the current account. A
+            # folder-scoped listing must independently prove membership.
+            token = None
+            while True:
+                page = api.list(q=f"'{folder_id}' in parents and trashed=false", pageToken=token,
+                                fields="nextPageToken,files(id)", pageSize=100,
+                                supportsAllDrives=True, includeItemsFromAllDrives=True).execute(num_retries=3)
+                if any(item.get("id") == file_id for item in page.get("files", [])):
+                    break
+                token = page.get("nextPageToken")
+                if not token:
+                    raise ValueError("Chưa xác nhận được ảnh trong folder đích; kiểm tra quyền Google rồi thử lại")
         if int(meta.get("size", 0)) > 32 * 1024 * 1024:
             raise ValueError("Ảnh Drive vượt dung lượng cho phép")
         data = api.get_media(fileId=file_id, supportsAllDrives=True).execute(num_retries=3)

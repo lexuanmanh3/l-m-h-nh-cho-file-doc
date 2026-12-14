@@ -8,7 +8,7 @@ from PIL import Image
 from types import SimpleNamespace
 
 from app.config import Settings
-from app.media import LocalArtifacts, validate, webp
+from app.media import LocalArtifacts, digest, validate, webp
 from app.providers import Ambiguous, OpenAIProvider, SafeRetry
 from app.workspace import Workspace, cell_url, document_text, resource_id
 from conftest import FakeVault, png
@@ -77,6 +77,52 @@ def test_webp_full_image_and_no_overwrite(tmp_path):
         store.write("old.webp", b"different", "image/webp")
     with pytest.raises(ValueError):
         store.write("../outside", data, "image/webp")
+
+
+@pytest.mark.parametrize("case", ["visible", "missing", "absent", "wrong", "trashed", "mime", "checksum"])
+def test_drive_verification_requires_folder_membership_and_actual_bytes(case):
+    data = webp(png())
+    meta = {"id": "image-id", "mimeType": "image/webp", "trashed": False, "size": str(len(data))}
+    if case != "missing" and case != "absent":
+        meta["parents"] = ["other-folder" if case == "wrong" else "folder-id"]
+    if case == "trashed":
+        meta["trashed"] = True
+    if case == "mime":
+        meta["mimeType"] = "image/png"
+    calls = []
+
+    class API:
+        def files(self):
+            return self
+
+        def get(self, **kwargs):
+            assert kwargs["fileId"] == "image-id"
+            return SimpleNamespace(execute=lambda **kwargs: meta)
+
+        def list(self, **kwargs):
+            calls.append("list")
+            assert kwargs["q"] == "'folder-id' in parents and trashed=false"
+            if not kwargs["pageToken"]:
+                page = {"files": [{"id": "unrelated"}], "nextPageToken": "page-2"}
+            else:
+                page = {"files": [] if case == "absent" else [{"id": "image-id"}]}
+            return SimpleNamespace(execute=lambda **kwargs: page)
+
+        def get_media(self, **kwargs):
+            calls.append("download")
+            assert kwargs["fileId"] == "image-id"
+            return SimpleNamespace(execute=lambda **kwargs: data)
+
+    workspace = Workspace(Settings(), FakeVault())
+    workspace.api = lambda *args: API()
+    if case in {"visible", "missing"}:
+        assert workspace.verify("image-id", "folder-id", digest(data)) == meta
+        assert calls[-1] == "download"
+    else:
+        with pytest.raises(ValueError):
+            workspace.verify("image-id", "folder-id", "bad-hash" if case == "checksum" else digest(data))
+        assert ("download" in calls) == (case == "checksum")
+    assert calls.count("list") == (2 if case in {"missing", "absent"} else 0)
 
 
 def test_image_request_n_one_and_base64_decode():

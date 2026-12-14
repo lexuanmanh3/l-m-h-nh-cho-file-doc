@@ -46,3 +46,11 @@ Chưa thể xác nhận đăng nhập Google thật khi chưa tạo OAuth Deskto
 ## Launcher trên Windows PowerShell 5.1
 
 Sửa lỗi Get-Content -Raw gắn metadata vào chuỗi, làm ConvertTo-Json gửi value thành object và endpoint nhập client trả HTTP 422. Launcher dùng File.ReadAllText để tạo chuỗi .NET thuần. tests/test-start-local.ps1 chạy launcher thật với backend/trình duyệt giả lập, kiểm tra payload UTF-8, chỉ xóa file thiết lập khi lưu thành công, giữ file khi lỗi và dùng lại cấu hình đã lưu. CI có job Windows riêng chạy PowerShell 5.1. Đã gửi cấu hình hợp lệ đến ứng dụng local đang chạy và xác nhận saved=true/client_configured=true; bước chấp thuận tài khoản Google vẫn do người dùng thực hiện.
+
+## Kết quả Google API thực tế sau khi người dùng đăng nhập
+
+Người dùng đã hoàn tất OAuth trên trang Google. Ứng dụng local xác minh tài khoản và lưu khóa mã hóa theo tài khoản Windows đang chạy server. Đã bật Google Docs API còn thiếu trong project thangmaynhanphat. POST /api/preflight thực tế đọc được 59 dòng có Doc từ Sheet SnapSave; đọc được nội dung 4 Docs dòng 176, 181, 278, 283 và xác nhận quyền thêm ảnh vào cả 4 folder. Đây là API của ứng dụng, độc lập với connector của cuộc trò chuyện.
+
+Lượt upload đầu tiên đã tạo một WebP 78352 byte trong folder của dòng 181, tên story-facebook-24-gio-thumbnail-532f32683b28.webp. Connector kiểm tra độc lập xác nhận MIME image/webp, đúng parent folder và SHA-256 khớp ảnh local. Tuy nhiên server 0.3.0 báo lỗi ở bước xác minh metadata và chưa ghi nhận ảnh đã sẵn sàng duyệt. Thử lại sử dụng cùng Drive ID, không tạo file thứ hai. Chưa duyệt ảnh hoặc cập nhật Sheet.
+
+Bản 0.3.1 tách rõ lỗi thùng rác, MIME và folder. Nếu Google bỏ trường parents đối với tài khoản truy cập folder dùng chung, ứng dụng phải tìm đúng Drive ID qua truy vấn giới hạn trong folder đích, duyệt đủ các trang kết quả, rồi vẫn tải và kiểm tra WebP/kích thước/checksum. Parent trả về khác folder đích vẫn bị từ chối. Bổ sung 7 ca kiểm thử về parent có/thiếu, phân trang, không tìm thấy ảnh, sai folder, thùng rác, MIME và checksum; tổng 74 tests Windows đạt. Bản này cần nạp lại trong tiến trình Windows của người dùng trước khi xác nhận upload/đọc lại toàn bộ 11 ảnh thực tế. Không tuyên bố hoàn tất production hoặc kiểm thử OpenAI Image API/Canva/Cloud.
