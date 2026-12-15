@@ -1,8 +1,8 @@
 """Drive chatgpt.com in a dedicated, persistent browser profile on the local machine.
 
 The person signs in once in a plain Chrome window (no automation flags, so "Continue with Google"
-works); the session stays in the profile folder and later automated runs reuse it. All Playwright calls run on one dedicated thread, because the sync API is
-bound to the thread that started it.
+works); the session stays in the profile folder and later automated runs reuse it. Each worker lane runs its Playwright calls on its own dedicated thread,
+because the sync API is bound to the thread that started it.
 
 Automating ChatGPT's web interface is against OpenAI's terms and the account may be limited.
 Captchas or interface changes stop the run with a clear error instead of retrying blindly.
@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -19,8 +20,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
 
-from app.providers import ImagePlan, ProviderRejected, SafeRetry
+from app.providers import BROWSER_LANE, ImagePlan, ProviderRejected, SafeRetry
 
+MAX_LANES = 2
 CHATGPT_URL = "https://chatgpt.com/"
 COMPOSER = "#prompt-textarea"
 SEND = "button[data-testid='send-button']"
@@ -53,6 +55,12 @@ def proxy_settings(value):
     if parsed.username or parsed.password:
         raise ValueError("Proxy có tài khoản/mật khẩu chưa được hỗ trợ")
     return {"server": f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"}
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
 
 def chrome_path():
@@ -119,17 +127,36 @@ def validate_plan(data, max_images):
 
 
 class BrowserSession:
-    """One headed persistent browser per profile, owned by a single worker thread."""
+    """One headed persistent browser per profile.
 
-    def __init__(self, profile_dir, proxy="", launcher=None):
+    Lane 0 launches the browser and owns its first tab. Other lanes run on their own thread with their own
+    Playwright instance, attach to the same browser over a local debugging port and work in their own tab,
+    so two articles can be processed at the same time with one signed-in profile.
+    """
+
+    def __init__(self, profile_dir, proxy="", launcher=None, connector=None):
         self.profile_dir, self.proxy = Path(profile_dir), proxy
-        self.launcher = launcher
-        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="browser")
-        self.lock = threading.Lock()
+        self.launcher, self.connector = launcher, connector
+        self.local = threading.local()
+        self.executors = [ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"browser-{lane}",
+                                             initializer=self._mark_lane, initargs=(lane,))
+                          for lane in range(MAX_LANES)]
+        self.locks = [threading.Lock() for _ in range(MAX_LANES)]
+        self.executor, self.lock = self.executors[0], self.locks[0]
         self.playwright = self.context = None
+        self.cdp_port = 0
         self.closed = True
+        self.generation = 0  # bumped on every launch so attached lanes know to reconnect
+        self.lanes = {}  # lane -> {"playwright", "browser", "context", "generation"}
+        self.pages = {}  # lane -> its own tab
         self.login_process = None
         self.used_images = set()
+
+    def _mark_lane(self, lane):
+        self.local.lane = lane
+
+    def lane(self):
+        return getattr(self.local, "lane", 0)
 
     def login_window_open(self):
         return bool(self.login_process and self.login_process.poll() is None)
@@ -151,28 +178,34 @@ class BrowserSession:
             if proxy:
                 args.append("--proxy-server=" + proxy["server"])
             self.login_process = subprocess.Popen(args + [url])
-        self.call(start, timeout=120)
+        self.call(start, timeout=120, lane=0)
 
-    def call(self, fn, timeout=900):
-        with self.lock:
-            return self.executor.submit(fn).result(timeout=timeout)
+    def call(self, fn, timeout=900, lane=None):
+        """Run fn on the browser thread of the current lane (set by the engine for each worker)."""
+        lane = BROWSER_LANE.get() if lane is None else lane
+        lane = lane if 0 <= lane < MAX_LANES else 0
+        with self.locks[lane]:
+            return self.executors[lane].submit(fn).result(timeout=timeout)
 
     def _launch(self):
         if self.login_window_open():
-            raise ProviderRejected("Cửa sổ đăng nhập ChatGPT đang mở; đăng nhập xong hãy đóng cửa sổ đó")
+            raise ProviderRejected("Cửa sổ đăng nhập đang mở; đăng nhập xong hãy đóng cửa sổ đó")
         if self.context and not self.closed:
             return self.context
         self._close()
         self.closed = False
+        self.generation += 1
         if self.launcher:
             self.context = self.launcher(self.profile_dir, self.proxy)
             return self.context
         from playwright.sync_api import sync_playwright
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         self.playwright = sync_playwright().start()
+        self.cdp_port = free_port()
         options = {"headless": False, "viewport": None, "accept_downloads": True,
                    "ignore_default_args": ["--enable-automation"],
-                   "args": ["--disable-blink-features=AutomationControlled"]}
+                   "args": ["--disable-blink-features=AutomationControlled",
+                            "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={self.cdp_port}"]}
         proxy = proxy_settings(self.proxy)
         if proxy:
             options["proxy"] = proxy
@@ -184,7 +217,57 @@ class BrowserSession:
             self.context = self.playwright.chromium.launch_persistent_context(str(self.profile_dir), **options)
         # The person may close the window; relaunch with the same profile next time.
         self.context.on("close", lambda _: setattr(self, "closed", True))
+        self.pages[0] = self.context.pages[0] if self.context.pages else None
         return self.context
+
+    def _attach_lane(self, lane):
+        """Lanes after the first share the browser that lane 0 launched, through its debugging port."""
+        if self.login_window_open():
+            raise ProviderRejected("Cửa sổ đăng nhập đang mở; đăng nhập xong hãy đóng cửa sổ đó")
+        if not self.context or self.closed:
+            # Ask lane 0's thread to launch; if it is busy the browser is already open and this is skipped.
+            self.executors[0].submit(self._launch).result(timeout=180)
+        state = self.lanes.get(lane)
+        if state and state["generation"] == self.generation and self._connected(state):
+            return state["context"]
+        self._detach_lane(lane)
+        if self.connector:
+            context = self.connector(self, lane)
+            self.lanes[lane] = {"playwright": None, "browser": None, "context": context,
+                                "generation": self.generation}
+            return context
+        if not self.cdp_port:
+            raise ProviderRejected("Trình duyệt chưa mở cổng điều khiển; tắt ứng dụng rồi mở lại")
+        from playwright.sync_api import sync_playwright
+        pw = sync_playwright().start()
+        try:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.cdp_port}", timeout=60000)
+        except Exception:
+            pw.stop()
+            raise SafeRetry("Chưa kết nối được tab thứ hai vào trình duyệt; sẽ thử lại") from None
+        context = browser.contexts[0] if browser.contexts else browser.new_context()
+        self.lanes[lane] = {"playwright": pw, "browser": browser, "context": context,
+                            "generation": self.generation}
+        return context
+
+    @staticmethod
+    def _connected(state):
+        browser = state.get("browser")
+        return browser is None or browser.is_connected()
+
+    def _detach_lane(self, lane):
+        state = self.lanes.pop(lane, None)
+        self.pages.pop(lane, None)
+        if not state:
+            return
+        for item in (state.get("browser"), state.get("playwright")):
+            try:
+                if item is state.get("playwright") and item:
+                    item.stop()
+                elif item:
+                    item.close()
+            except Exception:
+                pass
 
     def _close(self):
         for item in (self.context, self.playwright):
@@ -196,13 +279,26 @@ class BrowserSession:
             except Exception:
                 pass
         self.playwright = self.context = None
+        self.pages.pop(0, None)
+        self.cdp_port = 0
 
     def page(self):
-        context = self._launch()
-        return context.pages[0] if context.pages else context.new_page()
+        """This lane's own tab; a closed tab is replaced by a new one."""
+        lane = self.lane()
+        context = self._launch() if lane == 0 else self._attach_lane(lane)
+        page = self.pages.get(lane)
+        if page is None or page.is_closed():
+            page = context.new_page()
+            self.pages[lane] = page
+        return page
 
     def close(self):
-        self.call(self._close, timeout=60)
+        for lane in range(1, MAX_LANES):
+            try:
+                self.executors[lane].submit(self._detach_lane, lane).result(timeout=30)
+            except Exception:
+                pass
+        self.call(self._close, timeout=60, lane=0)
 
 
 class ChatGPTWeb:

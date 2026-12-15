@@ -52,6 +52,10 @@ Rủi ro: tự động hóa giao diện ChatGPT trái điều khoản của Open
 
 start-local.cmd so sánh phiên bản máy chủ đang chạy với `pyproject.toml`; nếu đang chạy bản cũ (ví dụ sau khi chép code mới đè lên), nó tự tắt bản cũ rồi chạy bản mới.
 
+## Chọn bài và chạy hàng loạt
+
+Ở trang **Bài viết & hình ảnh**, khung **Chọn bài làm hình** tự tải danh sách bài trên Sheet (bấm **Tải danh sách bài** để làm mới). Tích các bài cần làm (hoặc **Chọn tất cả bài sẵn sàng**), bấm **Làm hình N bài đã chọn**. Ứng dụng tự làm lần lượt từ bài cũ nhất, không cần bấm từng bài. Với ChatGPT/Muse tự động, ứng dụng làm 2 bài cùng lúc trong 2 tab của cùng cửa sổ Chrome; đổi trong Cài đặt → Tùy chọn thêm → **Số bài làm cùng lúc** (đặt 1 nếu trang AI báo giới hạn). Bài chưa duyệt nội dung, đã Check hình hoặc link lỗi không chọn được.
+
 ## Muse tự động (qua proxy)
 
 Chọn thẻ **Muse tự động**, dán **Địa chỉ Muse** (trang chat mới) và **Proxy 9proxy** dạng `socks5://127.0.0.1:PORT` (bật 9proxy trước), bấm **Lưu cấu hình**, rồi **Đăng nhập Muse**. Cửa sổ Chrome riêng (profile `data/browser/muse`) mở qua proxy; đăng nhập, đóng cửa sổ, bấm **Kiểm tra**. Ứng dụng không dựa vào cấu trúc HTML riêng của Muse: nó gõ vào ô nhập tin nhắn, nhấn Enter, chờ trang ngừng thay đổi rồi lấy JSON kế hoạch (đối tượng cuối cùng có danh sách `images`) hoặc ảnh lớn mới xuất hiện. **Kiểu đơn giản** (mặc định bật): với mỗi bài, ứng dụng gửi một tin gồm tiêu đề, toàn bộ nội dung bài và câu yêu cầu (mặc định "bạn làm cho mình bộ hình này theo style mẫu"), chờ đến khi trang ngừng thay đổi 90 giây, rồi lấy toàn bộ ảnh mới theo thứ tự: ảnh đầu là thumbnail. Vị trí đặt và alt được đọc từ các dòng dạng `1. Thumbnail — đặt đầu bài. Alt: ...`; tên file là slug của alt.

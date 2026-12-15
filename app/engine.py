@@ -8,13 +8,17 @@ from zoneinfo import ZoneInfo
 
 from app.config import Settings
 from app.media import digest, validate, webp
-from app.providers import Ambiguous, ProviderRejected, SafeRetry
+from app.providers import BROWSER_LANE, Ambiguous, ProviderRejected, SafeRetry
 from app.store import save
 from app.workspace import job_id
 
 
 class Conflict(ValueError):
     pass
+
+
+class Busy(SafeRetry):
+    """Another worker already holds this task; pick other work."""
 
 
 def uid():
@@ -251,35 +255,103 @@ class Engine:
         self.dispatch()
         return result
 
-    def run_local_once(self):
-        if not self.settings().auto_scan_enabled:
-            # ChatGPT tự động costs no API budget, so keep working through accepted articles by itself.
-            if self.settings().generation_mode in BROWSER_MODES:
-                return self.run_pending(BROWSER_MODES)
+    def run_local_once(self, lane=0):
+        """One step of the local worker. Lane 0 also scans; extra lanes only work in browser modes."""
+        settings = self.settings()
+        if lane and (settings.generation_mode not in BROWSER_MODES or lane >= settings.browser_workers):
+            return {"status": "idle"}
+        if not settings.auto_scan_enabled:
+            # Browser modes cost no API budget, so keep working through accepted articles by itself.
+            if settings.generation_mode in BROWSER_MODES:
+                return self.run_pending(BROWSER_MODES, lane)
             return {"status": "disabled"}
-        self.scan()
-        scanner = self.store.get("automation/scanner") or {}
-        if scanner.get("status") in {"blocked", "failed"}:
-            return {"status": scanner["status"], "message": scanner.get("message", "")}
+        if lane == 0:
+            self.scan()
+            scanner = self.store.get("automation/scanner") or {}
+            if scanner.get("status") in {"blocked", "failed"}:
+                return {"status": scanner["status"], "message": scanner.get("message", "")}
         # Re-read the switch after scanning in case the operator disabled it during I/O.
         if not self.settings().auto_scan_enabled:
             return {"status": "disabled"}
-        for job in self.store.list("jobs"):
+        return self.run_pending(None, lane)
+
+    def next_tasks(self, modes=None):
+        """Oldest article first, finishing one before starting the next; work another lane holds goes last."""
+        now = time.time()
+        jobs = sorted(self.store.list("jobs"), key=lambda j: (j.get("created_at", 0), j["id"]))
+        candidates = []
+        for job in jobs:
             if job["status"] == "archived":
                 continue
-            for task in job["tasks"]:
-                if task["status"] in {"pending", "submitted"}:
-                    return self.run(job["id"], task["id"])
-        return {"status": "idle"}
-
-    def run_pending(self, mode):
-        for job in self.store.list("jobs"):
-            if job["status"] == "archived" or job["config"].get("generation_mode") not in mode:
+            if modes and job["config"].get("generation_mode") not in modes:
                 continue
+            busy = any(t.get("lease_until", 0) > now for t in job["tasks"])
             for task in job["tasks"]:
-                if task["status"] in {"pending", "submitted"}:
-                    return self.run(job["id"], task["id"])
-        return {"status": "idle"}
+                if task["status"] in {"pending", "submitted"} and task.get("lease_until", 0) <= now:
+                    candidates.append((busy, job["id"], task["id"]))
+                    break
+        # Stable sort: a fresh article goes to this lane before helping with one already being worked on.
+        candidates.sort(key=lambda item: item[0])
+        return [item[1:] for item in candidates]
+
+    def next_task(self, modes=None):
+        found = self.next_tasks(modes)
+        return found[0] if found else None
+
+    def run_pending(self, modes=None, lane=0):
+        token = BROWSER_LANE.set(lane)
+        try:
+            for ident, task_id in self.next_tasks(modes):
+                try:
+                    return self.run(ident, task_id)
+                except Busy:
+                    continue  # the other lane claimed it a moment ago
+            return {"status": "idle"}
+        finally:
+            BROWSER_LANE.reset(token)
+
+    def enqueue(self, rows):
+        """Accept several Sheet rows at once; one bad row does not stop the others."""
+        settings = self.settings()
+        _, _, source_rows = self.workspace_factory(settings).sheet()
+        received, errors = [], []
+        for row in sorted(dict.fromkeys(rows)):
+            try:
+                job = self.sync([row], _source_rows=source_rows, _settings=settings, _dispatch=False)[0]
+                received.append({"row": row, "job_id": job["id"]})
+            except Exception as exc:
+                message = str(exc) if isinstance(exc, ValueError) else "Lỗi " + type(exc).__name__
+                errors.append({"row": row, "message": message})
+        self.dispatch()
+        return {"received": received, "errors": errors}
+
+    def articles(self):
+        """Rows of the Sheet with their state here, for picking which articles to make images for."""
+        settings = self.settings()
+        _, _, rows = self.workspace_factory(settings).sheet()
+        jobs = {}
+        for job in self.store.list("jobs"):
+            if job["status"] != "archived":
+                jobs[job["source"]["doc_id"]] = job
+        result = []
+        for row in rows:
+            job = jobs.get(row["doc_id"])
+            if row.get("error"):
+                state, ready = "error", False
+            elif row.get("image_checked"):
+                state, ready = "done", False
+            elif job:
+                state, ready = job["status"], False
+            elif not row.get("content_checked"):
+                state, ready = "content_unchecked", False
+            elif not row.get("folder_id"):
+                state, ready = "no_folder", False
+            else:
+                state, ready = "ready", True
+            result.append({"row": row["row"], "keyword": row.get("keyword", ""), "doc_url": row.get("doc_url", ""),
+                           "folder_url": row.get("folder_url", ""), "state": state, "selectable": ready,
+                           "error": row.get("error") or "", "job_id": job["id"] if job else ""})
+        return result
 
     def dispatch(self):
         if not self.queue:
@@ -353,11 +425,11 @@ class Engine:
             if job["status"] == "archived" or task["status"] in {"done", "failed", "needs_reconcile"}:
                 return None
             if task.get("lease_until", 0) > now:
-                raise SafeRetry("Tác vụ đang được worker khác xử lý")
+                raise Busy("Tác vụ đang được worker khác xử lý")
             if any(other["id"] != task_id and other.get("lease_until", 0) > now and
                    ((task.get("version_id") and other.get("version_id") == task["version_id"]) or
                     (task["kind"] == "plan" and other["kind"] == "plan")) for other in job["tasks"]):
-                raise SafeRetry("Phiên bản này đang được tác vụ khác xử lý")
+                raise Busy("Phiên bản này đang được tác vụ khác xử lý")
             if task["attempts"] >= 8:
                 task["status"] = "needs_reconcile" if task["external_pending"] else "failed"
                 job["error"] = "Đã hết số lần thử. Kiểm tra và thử lại thủ công"

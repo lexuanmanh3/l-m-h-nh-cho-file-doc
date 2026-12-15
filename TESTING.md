@@ -2,6 +2,10 @@
 
 Trạng thái ngày 15/12/2026: **chưa xác nhận production**.
 
+## Chọn nhiều bài, làm 2 bài một lúc — 0.9.0
+
+Dashboard có khung **Chọn bài làm hình**: đọc danh sách bài trên Sheet kèm trạng thái (sẵn sàng, chưa duyệt nội dung, đã Check hình, đang làm, link lỗi), tích nhiều bài rồi xếp hàng một lần; dòng lỗi được báo riêng, không chặn các dòng khác. Vòng chạy local có 2 làn: ở chế độ ChatGPT/Muse tự động, làn thứ hai mở tab riêng trong cùng cửa sổ Chrome (gắn vào qua cổng điều khiển cục bộ 127.0.0.1) và làm một bài khác cùng lúc; bài cũ nhất làm trước, một bài làm xong mới sang bài sau trong cùng làn, hai làn không bao giờ lấy cùng một tác vụ. Cài đặt "Số bài làm cùng lúc" (1 hoặc 2, mặc định 2). Test: danh sách bài và trạng thái, xếp hàng nhiều dòng có dòng lỗi, thứ tự chạy, làn 2 bỏ qua bài đang làm, 2 làn chạy cùng lúc trên 2 bài khác nhau (kể cả khi tranh cùng tác vụ), làn 2 nghỉ khi không ở chế độ trình duyệt, mỗi làn một luồng và một tab. Chạy bằng Chrome thật trên 2 trang Muse giả lập: 2 bài chạy song song trong 2 tab, mỗi bài nhận đúng 3/3 ảnh của mình, tổng 38 giây so với 36 giây cho một bài. 109 tests đạt. Chưa chạy với Muse/ChatGPT thật; chưa biết Muse có giới hạn số cuộc chat cùng lúc không.
+
 ## Nút Lấy phong cách — 0.8.1
 
 Gửi ảnh mẫu cho Muse để mô tả phong cách, lưu vào cài đặt; dự phòng mô tả cục bộ từ màu/độ sáng. Test: mô tả cục bộ, tách trả lời khỏi phần cố định của trang, endpoint lưu vào cài đặt. Chạy bằng Chrome thật trên trang giả lập: đính kèm ảnh mẫu, nhận đúng câu mô tả, bỏ chữ cố định của trang. 101 tests đạt. Chưa chạy với Muse thật.

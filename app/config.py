@@ -53,6 +53,7 @@ class Settings(BaseModel):
     image_quality: Literal["low", "medium", "high"] = "medium"
     planner_model: str = "gpt-4.1-mini"
     max_images: int = Field(default=10, ge=1, le=12)
+    browser_workers: int = Field(default=2, ge=1, le=2)
     auto_scan_enabled: bool = False
     auto_scan_scope: Literal["pilot", "all"] = "pilot"
     auto_scan_batch_size: int = Field(default=4, ge=1, le=5)
