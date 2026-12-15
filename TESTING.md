@@ -2,6 +2,10 @@
 
 Trạng thái ngày 15/12/2026: **chưa xác nhận production**.
 
+## Đăng nhập ChatGPT bằng Chrome thường, giao diện chọn AI, tự khởi động lại bản cũ — 0.5.1
+
+Đăng nhập ChatGPT mở Chrome thường trên profile riêng (không cờ tự động hóa) để đăng nhập Google được; tác vụ tự động bị chặn khi cửa sổ đăng nhập còn mở. Bỏ proxy cho ChatGPT. Chế độ ChatGPT tự động tự xử lý bài đã tiếp nhận mà không cần bật tự quét. Launcher tắt máy chủ cũ khi phiên bản khác `pyproject.toml`. 91 tests đạt trên Linux; đã chụp màn hình phần chọn AI bằng Chrome. Chưa thử đăng nhập Google/ChatGPT thật và chưa chạy launcher mới trên Windows ngoài CI.
+
 ## ChatGPT tự động qua trình duyệt riêng — 0.5.0
 
 Thêm chế độ `chatgpt_web` dùng Playwright với profile Chrome riêng và proxy tùy chọn. Test đơn vị: kiểm tra proxy, tách JSON từ trả lời chat, kiểm tra kế hoạch, pipeline đầy đủ ở chế độ này không đặt chỗ ngân sách API, lỗi captcha thành tác vụ failed để thử lại. 88 tests đạt trên Linux. Đã chạy thử module với Google Chrome thật trên Linux (Xvfb) và một trang giả lập có cùng selector ChatGPT: mở profile, nhận kế hoạch, tải ảnh, đóng rồi mở lại dùng tiếp profile. **Chưa chạy với chatgpt.com thật** (cần đăng nhập của người dùng), chưa chạy trên Windows và chưa thử qua proxy 9proxy.

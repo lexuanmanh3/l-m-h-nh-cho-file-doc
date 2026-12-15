@@ -44,11 +44,13 @@ Local dùng SQLite/ổ đĩa. Khóa OAuth/API được mã hóa bằng **Windows
 
 ## ChatGPT tự động (trình duyệt riêng)
 
-Chọn **ChatGPT tự động** trong Cài đặt → AI tạo ảnh, bấm **Lưu cấu hình**, rồi bấm **Mở trình duyệt ChatGPT**. Một cửa sổ Chrome riêng mở ra với profile nằm trong `data/browser/chatgpt`. Đăng nhập ChatGPT một lần trong cửa sổ đó; phiên được giữ trong profile, các lần sau ứng dụng dùng lại. Sau đó tiếp nhận bài hoặc bật tự quét như chế độ API: ứng dụng tự gửi prompt phân tích bài, nhận kế hoạch JSON, mở chat mới cho từng ảnh, tải ảnh về, chuyển WebP không metadata, đặt tên theo slug và upload. Không dùng ngân sách OpenAI API. Không đóng cửa sổ khi đang chạy; nếu lỡ đóng, lượt sau sẽ tự mở lại với cùng profile.
+Trong **Cài đặt → AI tạo ảnh**, chọn thẻ **ChatGPT tự động** và bấm **Lưu cấu hình**. Bấm **Đăng nhập ChatGPT**: một cửa sổ Chrome bình thường (không bật chế độ điều khiển tự động) mở ra với profile riêng `data/browser/chatgpt`. Chọn Tiếp tục với Google, đăng nhập Gmail, rồi **đóng cửa sổ đó** và bấm **Kiểm tra**. Phiên được giữ trong profile; từ lần sau ứng dụng tự mở profile này để làm việc.
 
-Ô **Proxy** nhận dạng `socks5://127.0.0.1:PORT` hoặc `http://host:port` (chưa hỗ trợ proxy có mật khẩu). Đổi proxy thì trình duyệt được mở lại.
+Ở chế độ này ứng dụng tự xử lý các bài đã tiếp nhận (không cần bật tự quét): gửi prompt phân tích bài, nhận kế hoạch JSON, mở chat mới cho từng ảnh, tải ảnh về, chuyển WebP không metadata, đặt tên theo slug và upload. Không dùng ngân sách OpenAI API và không dùng proxy.
 
-Rủi ro: tự động hóa giao diện ChatGPT trái điều khoản của OpenAI, tài khoản có thể bị hạn chế. Gặp captcha, chưa đăng nhập hoặc giao diện ChatGPT thay đổi, tác vụ dừng với lỗi rõ ràng; xử lý trong cửa sổ rồi bấm **Thử lại**. Khi giao diện đổi cần cập nhật selector trong `app/browser_ai.py`.
+Rủi ro: tự động hóa giao diện ChatGPT trái điều khoản của OpenAI, tài khoản có thể bị hạn chế. Gặp captcha, chưa đăng nhập hoặc giao diện ChatGPT thay đổi, tác vụ dừng với lỗi rõ ràng; xử lý rồi bấm **Thử lại**. Khi giao diện đổi cần cập nhật selector trong `app/browser_ai.py`.
+
+start-local.cmd so sánh phiên bản máy chủ đang chạy với `pyproject.toml`; nếu đang chạy bản cũ (ví dụ sau khi chép code mới đè lên), nó tự tắt bản cũ rồi chạy bản mới.
 
 ## Google OAuth và tùy chọn API
 

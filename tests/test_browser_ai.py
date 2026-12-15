@@ -77,3 +77,38 @@ def test_chatgpt_web_failure_is_retryable_not_reconcile(system):
     run_next(system.engine, ident, "plan")
     task = system.engine.job(ident)["tasks"][0]
     assert task["status"] == "failed" and "captcha" in task["error"]
+
+
+def test_login_window_blocks_automation_until_closed(tmp_path):
+    import sys
+
+    from app.browser_ai import BrowserSession, ChatGPTWeb
+    launched = []
+    session = BrowserSession(tmp_path / "profile", launcher=lambda d, p: launched.append(d) or object())
+    web = ChatGPTWeb(session)
+    # Stand-in for Chrome: a process that stays open briefly, like the sign-in window.
+    session.open_plain("https://chatgpt.com/", executable=sys.executable)
+    session.login_process.kill()
+    session.login_process.wait()
+    session.login_process = __import__("subprocess").Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+    assert web.status()["login_window_open"] is True
+    with pytest.raises(ProviderRejected):
+        session.call(session._launch)
+    session.login_process.kill()
+    session.login_process.wait()
+    assert not session.login_window_open()
+    session.call(session._launch)
+    assert launched
+
+
+def test_local_loop_processes_chatgpt_web_jobs_without_auto_scan(system):
+    web = FakeChatGPTWeb()
+    system.engine.browser_factory = lambda s: web
+    system.engine.configure(system.engine.settings().model_copy(update={
+        "generation_mode": "chatgpt_web", "auto_scan_enabled": False}))
+    ident = system.engine.sync([176])[0]["id"]
+    for _ in range(3):
+        system.engine.run_local_once()
+    assert web.plans == 1 and web.images == 2
+    assert system.engine.run_local_once()["status"] == "idle"
+    assert system.engine.job(ident)["status"] == "awaiting_review"

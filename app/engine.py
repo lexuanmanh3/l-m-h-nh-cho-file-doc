@@ -239,6 +239,9 @@ class Engine:
 
     def run_local_once(self):
         if not self.settings().auto_scan_enabled:
+            # ChatGPT tự động costs no API budget, so keep working through accepted articles by itself.
+            if self.settings().generation_mode == "chatgpt_web":
+                return self.run_pending("chatgpt_web")
             return {"status": "disabled"}
         self.scan()
         scanner = self.store.get("automation/scanner") or {}
@@ -249,6 +252,15 @@ class Engine:
             return {"status": "disabled"}
         for job in self.store.list("jobs"):
             if job["status"] == "archived":
+                continue
+            for task in job["tasks"]:
+                if task["status"] in {"pending", "submitted"}:
+                    return self.run(job["id"], task["id"])
+        return {"status": "idle"}
+
+    def run_pending(self, mode):
+        for job in self.store.list("jobs"):
+            if job["status"] == "archived" or job["config"].get("generation_mode") != mode:
                 continue
             for task in job["tasks"]:
                 if task["status"] in {"pending", "submitted"}:

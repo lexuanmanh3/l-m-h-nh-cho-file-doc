@@ -10,13 +10,14 @@ $testBrowserStampExisted = Test-Path -LiteralPath $testBrowserStamp
 $testOriginalLocation = Get-Location
 $testClientPath = Join-Path ([System.IO.Path]::GetTempPath()) ('snapsave-launcher-' + [guid]::NewGuid().ToString('N') + '.json')
 $testClientText = '{"installed":{"client_id":"unit-client.apps.googleusercontent.com","client_secret":"non-sensitive-test-value","note":"Ti' + [char]0x1EBF + 'ng Viet"}}'
+$testVersion = (Select-String -LiteralPath (Join-Path $testRepoRoot 'pyproject.toml') -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 $script:importedValue = $null
 $script:browserCalls = 0
 $script:failImport = $false
 
 function Invoke-RestMethod {
     param([string]$Uri, [string]$Method = 'Get', $Headers, $Body, [string]$ContentType, [int]$TimeoutSec)
-    if ($Uri.EndsWith('/healthz')) { return [pscustomobject]@{ ok=$true; version='0.3.0' } }
+    if ($Uri.EndsWith('/healthz')) { return [pscustomobject]@{ ok=$true; version=$testVersion } }
     if ($Uri.EndsWith('/api/state')) { return [pscustomobject]@{ google_login=[pscustomobject]@{ client_configured=$true } } }
     if ($Uri.EndsWith('/api/google/client')) {
         if ($Method -ne 'Post' -or $Headers['X-App-Request'] -ne '1') { throw 'Sai request nhap client' }
