@@ -206,7 +206,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.6.0"}
+        return {"ok": True, "role": env.service_role, "version": "0.6.1"}
 
     @app.get("/")
     def dashboard(request: Request):

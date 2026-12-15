@@ -2,6 +2,10 @@
 
 Trạng thái ngày 15/12/2026: **chưa xác nhận production**.
 
+## Muse: sửa gán sai ảnh — 0.6.1
+
+Lần chạy thật đầu tiên trên máy người dùng (dòng 176): ảnh 1 hết thời gian chờ, Muse vẽ xong muộn và ảnh muộn bị gán cho ảnh 2; ảnh 2 và 3 trùng, ảnh 4 là ảnh của đề 3. Sửa: mỗi yêu cầu gắn một mã riêng và chỉ lấy ảnh nằm sau tin nhắn chứa mã đó; chờ ảnh cũ của trang tải xong (ổn định 5 giây) trước khi chụp danh sách; không bao giờ dùng lại ảnh (theo URL và SHA-256) đã lấy cho ô khác; kế hoạch chỉ đọc phần trả lời sau mã; thời gian chờ ảnh 15 phút, kế hoạch 10 phút, tải trang 90 giây; engine từ chối ảnh từ trình duyệt trùng SHA-256 với ảnh khác của cùng bài (kể cả sau khi khởi động lại), không lưu ảnh đó để lượt Thử lại tạo ảnh mới. Chạy lại bằng Chrome thật với trang giả lập tái hiện đúng tình huống (một cuộc trò chuyện chung, ảnh cũ tải chậm 3 giây, ảnh 1 trả muộn 25 giây sau khi đã hết giờ chờ): ảnh 2, 3, 4 đều đúng ảnh của đề mình. 94 tests đạt.
+
 ## Muse tự động qua proxy — 0.6.0
 
 Thêm chế độ `muse_web` (profile riêng, proxy SOCKS5/HTTP cho cả cửa sổ đăng nhập lẫn chạy tự động). Đã chạy thử bằng Google Chrome thật với một trang chat giả lập khác cấu trúc ChatGPT: nhận kế hoạch và tải ảnh 1024×576 thành công. Chưa chạy với Muse thật và chưa thử qua 9proxy. 93 tests đạt trên Linux.
