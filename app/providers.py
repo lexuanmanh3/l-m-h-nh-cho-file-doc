@@ -1,9 +1,13 @@
 import base64
 import json
+from contextvars import ContextVar
 from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
+
+# Which browser worker (tab) the current engine task runs on; 0 is the first.
+BROWSER_LANE = ContextVar("browser_lane", default=0)
 
 
 class SafeRetry(Exception):

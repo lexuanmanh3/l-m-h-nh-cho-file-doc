@@ -105,6 +105,10 @@ class SyncBody(StrictBody):
     rows: list[int] = Field(default_factory=lambda: PILOT_ROWS.copy(), min_length=1, max_length=20)
 
 
+class QueueBody(StrictBody):
+    rows: list[int] = Field(min_length=1, max_length=200)
+
+
 class ApproveBody(StrictBody):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     reviewed: Literal[True]
@@ -136,13 +140,21 @@ class RecoveryBody(StrictBody):
 def create_app(env=None, engine=None):
     env = env or Environment()
 
-    async def local_automation(app):
+    async def local_lane(app, lane):
+        # Lane 0 scans and works; lane 1 takes a second article at the same time in browser modes.
+        await asyncio.sleep(lane * 3)
         while True:
+            result = None
             try:
-                await asyncio.to_thread(app.state.engine.run_local_once)
+                result = await asyncio.to_thread(app.state.engine.run_local_once, lane)
             except Exception as exc:
-                log.warning("local_automation error_type=%s", type(exc).__name__)
-            await asyncio.sleep(5)
+                log.warning("local_automation lane=%s error_type=%s", lane, type(exc).__name__)
+            # Go straight on to the next task after real work; wait a little when there was nothing to do.
+            idle = not result or result.get("status") in {"idle", "disabled", "blocked", "failed", "already_handled"}
+            await asyncio.sleep(5 if idle else 1)
+
+    async def local_automation(app):
+        await asyncio.gather(*(local_lane(app, lane) for lane in range(2)))
 
     @asynccontextmanager
     async def lifespan(app):
@@ -215,7 +227,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.8.1"}
+        return {"ok": True, "role": env.service_role, "version": "0.9.0"}
 
     @app.get("/")
     def dashboard(request: Request):
@@ -449,6 +461,16 @@ def create_app(env=None, engine=None):
         if any(row < 2 or row > request.app.state.engine.settings().max_rows for row in body.rows):
             raise ValueError("Số dòng nằm ngoài phạm vi cấu hình")
         return {"job_ids": [job["id"] for job in request.app.state.engine.sync(body.rows)]}
+
+    @app.get("/api/sheet/articles")
+    def sheet_articles(request: Request):
+        return {"articles": request.app.state.engine.articles()}
+
+    @app.post("/api/queue")
+    def queue_rows(body: QueueBody, request: Request):
+        if any(row < 2 or row > request.app.state.engine.settings().max_rows for row in body.rows):
+            raise ValueError("Số dòng nằm ngoài phạm vi cấu hình")
+        return request.app.state.engine.enqueue(body.rows)
 
     @app.post("/api/dispatch")
     def dispatch(request: Request):
