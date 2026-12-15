@@ -39,7 +39,13 @@ def services(env):
         from app.store import save
         save(store, "config/settings", Settings(generation_mode="chatgpt").model_dump())
     return Engine(store, artifacts, vault, lambda s: Workspace(s, vault), lambda s: OpenAIProvider(s, vault),
-                  CloudQueue(env) if cloud else None)
+                  CloudQueue(env) if cloud else None,
+                  None if cloud else lambda s: chatgpt_web(env, s))
+
+
+def chatgpt_web(env, settings):
+    from app.browser_ai import ChatGPTWeb, chatgpt_session
+    return ChatGPTWeb(chatgpt_session(env.data_dir, settings.browser_proxy), settings.max_images)
 
 
 def authenticate(request, env):
@@ -189,7 +195,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.4.0"}
+        return {"ok": True, "role": env.service_role, "version": "0.5.0"}
 
     @app.get("/")
     def dashboard(request: Request):
@@ -300,6 +306,25 @@ def create_app(env=None, engine=None):
     def require_local():
         if env.app_env != "development":
             raise HTTPException(404)
+
+    @app.post("/api/browser/chatgpt/open")
+    def chatgpt_browser_open(request: Request):
+        require_local()
+        try:
+            return chatgpt_web(env, request.app.state.engine.settings()).open_login()
+        except ImportError:
+            raise HTTPException(503, "Chưa cài Playwright; chạy lại start-local.cmd") from None
+        except Exception as exc:
+            log.warning("chatgpt_browser_open error_type=%s", type(exc).__name__)
+            raise HTTPException(502, "Không mở được trình duyệt ChatGPT: " + type(exc).__name__) from None
+
+    @app.get("/api/browser/chatgpt/status")
+    def chatgpt_browser_status(request: Request):
+        require_local()
+        try:
+            return chatgpt_web(env, request.app.state.engine.settings()).status()
+        except Exception as exc:
+            return {"logged_in": False, "captcha": False, "error": type(exc).__name__}
 
     @app.post("/api/local/articles")
     def import_article(body: chatgpt.ArticleDraft, request: Request):

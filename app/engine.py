@@ -53,9 +53,10 @@ def active_versions(job):
 
 
 class Engine:
-    def __init__(self, store, artifacts, vault, workspace_factory, openai_factory, queue=None):
+    def __init__(self, store, artifacts, vault, workspace_factory, openai_factory, queue=None, browser_factory=None):
         self.store, self.artifacts, self.vault = store, artifacts, vault
         self.workspace_factory, self.openai_factory = workspace_factory, openai_factory
+        self.browser_factory = browser_factory
         self.queue = queue
 
     def settings(self):
@@ -396,6 +397,14 @@ class Engine:
         self.dispatch()
         return {"status": self.job(ident)["status"]}
 
+    def generator(self, settings):
+        """OpenAI API, or a signed-in browser window for the chatgpt_web mode (no API budget)."""
+        if settings.generation_mode == "chatgpt_web":
+            if not self.browser_factory:
+                raise Conflict("Chế độ ChatGPT tự động chỉ chạy trên máy local")
+            return self.browser_factory(settings)
+        return self.openai_factory(settings)
+
     def plan(self, job, task, owner, settings, update):
         if settings.generation_mode == "chatgpt":
             raise Conflict("Chế độ ChatGPT nhận kế hoạch từ ChatGPT; không gọi OpenAI API")
@@ -404,8 +413,9 @@ class Engine:
         if receipt is None:
             if task["external_pending"]:
                 raise Ambiguous("Lượt phân tích trước chưa rõ kết quả; cần đối soát")
-            self.reserve(job["id"], task["id"], owner, settings.planner_reserve_micros)
-            images, meta = self.openai_factory(settings).plan(job["document"])
+            if settings.generation_mode == "api":
+                self.reserve(job["id"], task["id"], owner, settings.planner_reserve_micros)
+            images, meta = self.generator(settings).plan(job["document"])
             receipt = json.dumps({"images": images, "provider": meta}, ensure_ascii=False).encode()
             self.artifacts.write(key, receipt, "application/json")
         plan = json.loads(receipt)
@@ -436,8 +446,9 @@ class Engine:
                     raise Conflict("Hãy tạo riêng ảnh này trong ChatGPT rồi nhập vào dashboard")
                 if task["external_pending"]:
                     raise Ambiguous("Lượt tạo ảnh trước chưa rõ kết quả; cần đối soát trước khi tạo phiên bản khác")
-                self.reserve(job["id"], task["id"], owner, settings.image_reserve_micros)
-                raw, meta = self.openai_factory(settings).generate(version["brief"])
+                if settings.generation_mode == "api":
+                    self.reserve(job["id"], task["id"], owner, settings.image_reserve_micros)
+                raw, meta = self.generator(settings).generate(version["brief"])
                 self.artifacts.write(prefix + "/source.png", raw, "image/png")
                 self.artifacts.write(prefix + "/provider.json", json.dumps(meta).encode(), "application/json")
             data = webp(raw)

@@ -1,6 +1,6 @@
 [project]
 name = "snapsave-image-automation"
-version = "0.4.0"
+version = "0.5.0"
 requires-python = ">=3.12"
 description = "Tạo và duyệt ảnh độc lập cho nội dung Google Docs"
 

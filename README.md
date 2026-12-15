@@ -42,6 +42,14 @@ Bản local mới mặc định chọn **ChatGPT**. Cấu hình cũ được gi�
 
 Local dùng SQLite/ổ đĩa. Khóa OAuth/API được mã hóa bằng **Windows DPAPI CurrentUser**; không cần gcloud, ADC, Secret Manager hoặc Cloud Billing để chạy dashboard/chuẩn hóa ảnh local. File DPAPI chỉ giải mã được bởi tài khoản Windows hiện tại trên máy đó. Cloud vẫn dùng Secret Manager, không lưu khóa plaintext. Không đưa chế độ development lên Internet.
 
+## ChatGPT tự động (trình duyệt riêng)
+
+Chọn **ChatGPT tự động** trong Cài đặt → AI tạo ảnh, bấm **Lưu cấu hình**, rồi bấm **Mở trình duyệt ChatGPT**. Một cửa sổ Chrome riêng mở ra với profile nằm trong `data/browser/chatgpt`. Đăng nhập ChatGPT một lần trong cửa sổ đó; phiên được giữ trong profile, các lần sau ứng dụng dùng lại. Sau đó tiếp nhận bài hoặc bật tự quét như chế độ API: ứng dụng tự gửi prompt phân tích bài, nhận kế hoạch JSON, mở chat mới cho từng ảnh, tải ảnh về, chuyển WebP không metadata, đặt tên theo slug và upload. Không dùng ngân sách OpenAI API. Không đóng cửa sổ khi đang chạy; nếu lỡ đóng, lượt sau sẽ tự mở lại với cùng profile.
+
+Ô **Proxy** nhận dạng `socks5://127.0.0.1:PORT` hoặc `http://host:port` (chưa hỗ trợ proxy có mật khẩu). Đổi proxy thì trình duyệt được mở lại.
+
+Rủi ro: tự động hóa giao diện ChatGPT trái điều khoản của OpenAI, tài khoản có thể bị hạn chế. Gặp captcha, chưa đăng nhập hoặc giao diện ChatGPT thay đổi, tác vụ dừng với lỗi rõ ràng; xử lý trong cửa sổ rồi bấm **Thử lại**. Khi giao diện đổi cần cập nhật selector trong `app/browser_ai.py`.
+
 ## Google OAuth và tùy chọn API
 
 Google My Drive dùng OAuth của tài khoản có quyền đọc Sheet/Docs và ghi vào folder ảnh. Bản local có nút **Đăng nhập Google**: thiết lập OAuth Desktop client một lần bằng file JSON, rồi chọn tài khoản/cấp quyền trên trang Google và tự quay về dashboard. Email được xác minh qua OpenID; token/client được mã hóa DPAPI. Có PKCE, state gắn với cookie, nonce và thời hạn 10 phút; không ghi mã callback vào access log. Có thể đổi tài khoản hoặc ngắt kết nối trên máy, không xóa ảnh/tiến độ. Đăng nhập là kết nối Google cho ứng dụng local; dashboard vẫn chỉ truy cập qua loopback, Cloud vẫn dùng IAP. Xem SETUP. OAuth Testing có thể hết hạn; cần hoàn thiện consent trước khi vận hành lâu dài.

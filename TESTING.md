@@ -2,6 +2,10 @@
 
 Trạng thái ngày 15/12/2026: **chưa xác nhận production**.
 
+## ChatGPT tự động qua trình duyệt riêng — 0.5.0
+
+Thêm chế độ `chatgpt_web` dùng Playwright với profile Chrome riêng và proxy tùy chọn. Test đơn vị: kiểm tra proxy, tách JSON từ trả lời chat, kiểm tra kế hoạch, pipeline đầy đủ ở chế độ này không đặt chỗ ngân sách API, lỗi captcha thành tác vụ failed để thử lại. 88 tests đạt trên Linux. Đã chạy thử module với Google Chrome thật trên Linux (Xvfb) và một trang giả lập có cùng selector ChatGPT: mở profile, nhận kế hoạch, tải ảnh, đóng rồi mở lại dùng tiếp profile. **Chưa chạy với chatgpt.com thật** (cần đăng nhập của người dùng), chưa chạy trên Windows và chưa thử qua proxy 9proxy.
+
 ## Bỏ Canva, WebP không metadata, tên file theo slug — 0.4.0
 
 Bỏ toàn bộ bước Canva (pipeline, cấu hình, secret, dashboard). Cấu hình cũ còn `canva_enabled`/`canva_secret` vẫn đọc được và bỏ qua hai trường này. Ảnh WebP được dựng lại từ dữ liệu điểm ảnh, kiểm thử xác nhận file đầu ra không còn EXIF, XMP, ICC hay C2PA từ ảnh nguồn. Tên file Drive và file tải về là `slug.webp`, phiên bản tạo lại là `slug-2.webp`; tên trùng với file đã có trong folder được đẩy sang số tiếp theo. 83 tests đạt trên Linux (Python 3.13), 1 test DPAPI bỏ qua vì cần Windows. Chưa chạy lại trên Windows hoặc upload Drive thật với tên file mới.

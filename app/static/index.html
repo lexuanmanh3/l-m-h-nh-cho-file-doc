@@ -47,8 +47,14 @@
     <p class="help">Ứng dụng tích cột check này sau khi bạn duyệt đủ ảnh và ảnh đã được kiểm tra trên Drive.</p>
   </fieldset>
   <fieldset><legend><span class="step-number">3</span> AI tạo ảnh</legend>
-    <label>Cách tạo ảnh<select name="generation_mode"><option value="chatgpt">ChatGPT — tạo và nhập ảnh từ cuộc trò chuyện</option><option value="api">OpenAI API — tạo ảnh tự động, tính phí riêng</option></select></label>
+    <label>Cách tạo ảnh<select name="generation_mode"><option value="chatgpt">ChatGPT — tạo và nhập ảnh từ cuộc trò chuyện</option><option value="chatgpt_web">ChatGPT tự động — trình duyệt riêng, đăng nhập một lần</option><option value="api">OpenAI API — tạo ảnh tự động, tính phí riêng</option></select></label>
     <p id="ai-mode-help" class="help">Sao chép prompt sang ChatGPT, sau đó tải ảnh về và nhập vào ứng dụng.</p>
+    <div data-web-only hidden>
+      <p class="help warning">Tự động hóa giao diện ChatGPT trái điều khoản của OpenAI; tài khoản có thể bị hạn chế. Gặp captcha hoặc giao diện đổi, tác vụ sẽ dừng và báo lỗi.</p>
+      <label>Proxy (tùy chọn)<input name="browser_proxy" placeholder="socks5://127.0.0.1:60000" autocomplete="off" spellcheck="false"></label>
+      <p class="help">Để trống nếu không dùng proxy. Lưu cấu hình trước khi mở trình duyệt để áp dụng proxy.</p>
+      <div class="image-actions"><button id="chatgpt-browser-open" type="button" class="secondary">Mở trình duyệt ChatGPT</button><span id="chatgpt-browser-status" class="help"></span></div>
+    </div>
     <div data-api-only hidden>
       <label>OpenAI API key<input id="ai-key" type="password" autocomplete="off" placeholder="Để trống để dùng key đã lưu"></label>
       <div class="two-col"><label>Model tạo ảnh<input name="image_model" required></label><label>Model phân tích bài<input name="planner_model" required></label></div>

@@ -133,9 +133,9 @@ function chatgptImageControls(job,v,body,actions){
 
 function renderLocalMode(){
   const local=state.mode==='development';
-  const manual=state.settings.generation_mode==='chatgpt';
-  $('chatgpt-draft').hidden=!(local&&manual);
-  $('mode').textContent=local?(manual?'Local · ChatGPT':'Local · OpenAI API'):'Cloud · có bảo vệ';
+  const manual=state.settings.generation_mode!=='api';
+  $('chatgpt-draft').hidden=!(local&&state.settings.generation_mode==='chatgpt');
+  $('mode').textContent=local?({chatgpt:'Local · ChatGPT',chatgpt_web:'Local · ChatGPT tự động'}[state.settings.generation_mode]||'Local · OpenAI API'):'Cloud · có bảo vệ';
   $('cloud-project').textContent=local?'Chạy trên máy của bạn. Không cần Cloud Billing cho dashboard và xử lý ảnh local.':('Google Cloud Project: '+state.cloud_project);
   $('secret-help').textContent=local?(manual?'Chế độ ChatGPT không cần OpenAI API key. Kết nối Google để ứng dụng tự đọc bài và upload Drive. Thông tin kết nối được lưu mã hóa trên máy.':'Thông tin kết nối được lưu mã hóa trên máy. OpenAI API key chỉ dùng cho chế độ API.'):'Khóa được thêm thành phiên bản Secret Manager mới.';
   if(manual)$('budget').textContent='Chế độ ChatGPT: không gọi OpenAI API';
@@ -143,13 +143,15 @@ function renderLocalMode(){
   $('cost').closest('article').hidden=manual;
   document.querySelector('.stats').classList.toggle('chatgpt-mode',manual);
   $('automation-status').closest('section').hidden=!state.settings.auto_scan_enabled;
-  $('settings-form').elements.namedItem('generation_mode').querySelector('option[value="chatgpt"]').disabled=!local;
-  apiSettingsVisibility($('settings-form').elements.namedItem('generation_mode').value==='chatgpt');
+  $('settings-form').elements.namedItem('generation_mode').querySelectorAll('option[value="chatgpt"],option[value="chatgpt_web"]').forEach(option=>option.disabled=!local);
+  apiSettingsVisibility($('settings-form').elements.namedItem('generation_mode').value);
   renderGoogleLogin();
 }
-function apiSettingsVisibility(manual){
+function apiSettingsVisibility(mode){
+  const manual=mode!=='api';
   document.querySelectorAll('[data-api-only]').forEach(node=>{node.hidden=manual;node.querySelectorAll('input,select,textarea').forEach(input=>input.disabled=manual);});
-  $('ai-mode-help').textContent=manual?'Sao chép prompt sang ChatGPT, sau đó tải ảnh về và nhập vào ứng dụng.':'Ứng dụng tự phân tích và tạo ảnh bằng API. Dùng key riêng và đặt giới hạn chi phí bên dưới để chạy.';
+  document.querySelectorAll('[data-web-only]').forEach(node=>{node.hidden=mode!=='chatgpt_web';});
+  $('ai-mode-help').textContent=mode==='chatgpt'?'Sao chép prompt sang ChatGPT, sau đó tải ảnh về và nhập vào ứng dụng.':mode==='chatgpt_web'?'Ứng dụng tự gửi prompt trong cửa sổ ChatGPT riêng và lấy ảnh về. Đăng nhập một lần, các lần sau dùng lại phiên đã lưu.':'Ứng dụng tự phân tích và tạo ảnh bằng API. Dùng key riêng và đặt giới hạn chi phí bên dưới để chạy.';
   const services=$('secret-kind');
   if(manual){
     if(services.value==='openai')services.value='google';
@@ -158,7 +160,7 @@ function apiSettingsVisibility(manual){
     services.append(openAISecretOption);
   }
 }
-$('settings-form').elements.namedItem('generation_mode').addEventListener('change',event=>apiSettingsVisibility(event.target.value==='chatgpt'));
+$('settings-form').elements.namedItem('generation_mode').addEventListener('change',event=>apiSettingsVisibility(event.target.value));
 $('draft-form').addEventListener('submit',event=>{
   event.preventDefault();const form=event.currentTarget;
   const draft=Object.fromEntries(new FormData(form));draft.row=Number(draft.row);
@@ -272,3 +274,9 @@ $('settings-form').addEventListener('invalid',event=>{
 },true);
 
 
+
+function browserStatusText(data){return data.captcha?'Đang có captcha: xử lý trong cửa sổ ChatGPT.':data.logged_in?'Đã đăng nhập ChatGPT.':'Chưa đăng nhập: đăng nhập trong cửa sổ vừa mở rồi bấm lại để kiểm tra.';}
+$('chatgpt-browser-open').addEventListener('click',()=>action(async()=>{
+  const data=await api('/api/browser/chatgpt/open','POST',{});
+  $('chatgpt-browser-status').textContent=browserStatusText(data);
+}));
