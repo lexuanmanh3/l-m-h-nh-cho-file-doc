@@ -35,4 +35,4 @@ Sau khi nhập ảnh, chạy tác vụ local để upload vào đúng folder tro
 
 ## Tùy chọn API/Cloud sau này
 
-Muốn tự động ở bước phân tích/tạo ảnh, chọn OpenAI API, cấu hình key riêng và ngân sách theo README. Canva chỉ chạy khi bạn bật và đã cấp Canva OAuth. Cloud Run và Secret Manager là lựa chọn triển khai riêng, cần thiết lập Google Cloud/Billing; hiện chưa triển khai hoặc kiểm thử API thật cho các phần này.
+Muốn tự động ở bước phân tích/tạo ảnh, chọn OpenAI API, cấu hình key riêng và ngân sách theo README. Cloud Run và Secret Manager là lựa chọn triển khai riêng, cần thiết lập Google Cloud/Billing; hiện chưa triển khai hoặc kiểm thử API thật cho các phần này.

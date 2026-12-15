@@ -1,7 +1,5 @@
 import base64
 import json
-import re
-import time
 from typing import Literal
 
 import httpx
@@ -111,70 +109,3 @@ class OpenAIProvider:
         except (ValueError, KeyError, TypeError):
             raise ProviderRejected("Image API không trả đúng một ảnh hợp lệ; không tự gọi lại") from None
         return data, {"request_id": request_id, "usage": result.get("usage", {})}
-
-
-class CanvaProvider:
-    def __init__(self, settings, vault, store, client=None):
-        self.settings, self.vault, self.store = settings, vault, store
-        self.http = client or httpx.Client(timeout=60, follow_redirects=False)
-
-    def token(self):
-        data = json.loads(self.vault.read(self.settings.canva_secret))
-        if data.get("expires_at", 10**12) > time.time() + 120:
-            return data["access_token"]
-        if not all(data.get(k) for k in ["refresh_token", "client_id", "client_secret"]):
-            raise ProviderRejected("Canva token hết hạn; cần nhập OAuth refresh token")
-        key = "locks/canva-refresh"
-
-        def acquire(values):
-            if values[key] and values[key].get("until", 0) > time.time():
-                raise SafeRetry("Đang làm mới Canva token ở worker khác")
-            values[key] = {"until": time.time() + 120}
-        self.store.atomic([key], acquire)
-        try:
-            # Re-read after taking the lease; another worker may have rotated it.
-            latest = json.loads(self.vault.read(self.settings.canva_secret))
-            if latest.get("expires_at", 0) > time.time() + 120:
-                return latest["access_token"]
-            response, _ = post(self.http, "https://api.canva.com/rest/v1/oauth/token",
-                               auth=(latest["client_id"], latest["client_secret"]),
-                               data={"grant_type": "refresh_token", "refresh_token": latest["refresh_token"]})
-            latest.update(response)
-            latest["expires_at"] = time.time() + response["expires_in"]
-            self.vault.write(self.settings.canva_secret, json.dumps(latest))
-            return latest["access_token"]
-        finally:
-            def release(values):
-                values[key] = {"until": 0}
-            self.store.atomic([key], release)
-
-    def upload(self, name, data):
-        result, _ = post(self.http, "https://api.canva.com/rest/v1/asset-uploads",
-                         headers={"Authorization": "Bearer " + self.token(),
-                                  "Content-Type": "application/octet-stream",
-                                  "Asset-Upload-Metadata": json.dumps({
-                                      "name_base64": base64.b64encode(name.encode()).decode()})}, content=data)
-        return result["job"]["id"]
-
-    def poll(self, upload_id):
-        if not re.fullmatch(r"[\w-]+", upload_id):
-            raise ValueError("Canva upload ID không hợp lệ")
-        result = self.http.get("https://api.canva.com/rest/v1/asset-uploads/" + upload_id,
-                               headers={"Authorization": "Bearer " + self.token()})
-        if result.status_code == 429 or result.status_code >= 500:
-            raise SafeRetry("Canva đang bận; thử lại bước đọc trạng thái")
-        if result.is_error:
-            raise ProviderRejected(f"Không đọc được trạng thái Canva HTTP {result.status_code}")
-        job = result.json()["job"]
-        if job["status"] == "in_progress":
-            raise SafeRetry("Canva đang nhập ảnh")
-        if job["status"] != "success":
-            raise ProviderRejected("Canva không nhập được ảnh")
-        return job["asset"]["id"]
-
-    def design(self, asset_id, title):
-        result, _ = post(self.http, "https://api.canva.com/rest/v1/designs",
-                         headers={"Authorization": "Bearer " + self.token()}, json={
-                             "type": "type_and_asset", "design_type": {"type": "custom", "width": 1200, "height": 675},
-                             "asset_id": asset_id, "title": title[:200]})
-        return {"id": result["design"]["id"], "url": result["design"]["urls"]["edit_url"]}

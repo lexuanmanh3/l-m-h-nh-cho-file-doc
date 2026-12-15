@@ -2,6 +2,14 @@
 
 Trạng thái ngày 15/12/2026: **chưa xác nhận production**.
 
+## ChatGPT tự động qua trình duyệt riêng — 0.5.0
+
+Thêm chế độ `chatgpt_web` dùng Playwright với profile Chrome riêng và proxy tùy chọn. Test đơn vị: kiểm tra proxy, tách JSON từ trả lời chat, kiểm tra kế hoạch, pipeline đầy đủ ở chế độ này không đặt chỗ ngân sách API, lỗi captcha thành tác vụ failed để thử lại. 88 tests đạt trên Linux. Đã chạy thử module với Google Chrome thật trên Linux (Xvfb) và một trang giả lập có cùng selector ChatGPT: mở profile, nhận kế hoạch, tải ảnh, đóng rồi mở lại dùng tiếp profile. **Chưa chạy với chatgpt.com thật** (cần đăng nhập của người dùng), chưa chạy trên Windows và chưa thử qua proxy 9proxy.
+
+## Bỏ Canva, WebP không metadata, tên file theo slug — 0.4.0
+
+Bỏ toàn bộ bước Canva (pipeline, cấu hình, secret, dashboard). Cấu hình cũ còn `canva_enabled`/`canva_secret` vẫn đọc được và bỏ qua hai trường này. Ảnh WebP được dựng lại từ dữ liệu điểm ảnh, kiểm thử xác nhận file đầu ra không còn EXIF, XMP, ICC hay C2PA từ ảnh nguồn. Tên file Drive và file tải về là `slug.webp`, phiên bản tạo lại là `slug-2.webp`; tên trùng với file đã có trong folder được đẩy sang số tiếp theo. 83 tests đạt trên Linux (Python 3.13), 1 test DPAPI bỏ qua vì cần Windows. Chưa chạy lại trên Windows hoặc upload Drive thật với tên file mới.
+
 ## Cấu hình Sheet, tab, cột và AI — 0.3.2
 
 81 kiểm thử Python đạt trên Windows, lint và cú pháp JavaScript đạt. Các ca mới xác minh link Sheet/ID, cột tùy chọn, đọc cột sau AG, tên tab có dấu nháy, cột trùng và chỉ ghi checkbox/số lượng vào đúng cột đã chọn. Endpoint lấy tab/cột chỉ đọc header và không lưu cấu hình đang nhập.
@@ -32,16 +40,15 @@ Ngày 14/12/2026 đã tạo 11 ảnh thực tế cho 4 bài bằng công cụ im
 | --- | --- |
 | App tự đọc Sheets/Docs/Drive bằng Google OAuth của ứng dụng | Chờ Google OAuth/Secret Manager |
 | OpenAI phân tích nội dung và tạo từng ảnh thật | Chờ API key, quyền model và ngân sách |
-| Canva upload asset và tạo design thật | Chờ Canva OAuth của integration |
 | Upload WebP thật rồi đọc lại/duyệt trên 4 folder | Chờ pipeline API thực tế |
 | Firestore transaction, GCS precondition, Cloud Tasks/OIDC trên Cloud | Chờ Google Cloud ADC và project đã xác định |
 | IAP và triển khai Cloud Run | Chờ môi trường Cloud; Docker daemon local chưa chạy, build Docker đã được CI Linux kiểm tra |
 
-Các lớp FakeWorkspace, FakeAI và FakeCanva trong tests chỉ mô phỏng. Test sử dụng 4 số dòng không đồng nghĩa đã tạo ảnh thật cho 4 bài. Không dùng báo cáo test giả lập để tích Check hình hoặc tuyên bố production thành công.
+Các lớp FakeWorkspace, FakeAI trong tests chỉ mô phỏng. Test sử dụng 4 số dòng không đồng nghĩa đã tạo ảnh thật cho 4 bài. Không dùng báo cáo test giả lập để tích Check hình hoặc tuyên bố production thành công.
 
 ## Điều kiện nghiệm thu API
 
-Mỗi bài cần có biên nhận kế hoạch AI, số ảnh do AI chọn, một Image API request riêng cho mỗi ảnh, ảnh WebP đọc được đúng kích thước và chất lượng mã hóa, Drive ID đúng folder và checksum, phiên bản Canva nếu bật, người duyệt và thời gian duyệt. Chỉ sau bước kiểm tra cuối mới ghi Check hình TRUE. Lưu lỗi thực tế và đối soát hóa đơn/usage trước khi mở rộng số bài.
+Mỗi bài cần có biên nhận kế hoạch AI, số ảnh do AI chọn, một Image API request riêng cho mỗi ảnh, ảnh WebP đọc được đúng kích thước và chất lượng mã hóa, Drive ID đúng folder và checksum, người duyệt và thời gian duyệt. Chỉ sau bước kiểm tra cuối mới ghi Check hình TRUE. Lưu lỗi thực tế và đối soát hóa đơn/usage trước khi mở rộng số bài.
 
 ## Đăng nhập Google trong dashboard
 

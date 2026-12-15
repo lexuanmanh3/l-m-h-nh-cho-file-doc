@@ -23,6 +23,13 @@ if (-not (Test-Path -LiteralPath $stampPath) -or (Get-Content -LiteralPath $stam
 }
 $dataPath = Join-Path $repoRoot 'data'
 New-Item -ItemType Directory -Path $dataPath -Force | Out-Null
+# ChatGPT tu dong uu tien Google Chrome da cai; Chromium cua Playwright la phuong an du phong.
+$browserStamp = Join-Path $repoRoot '.venv\playwright-chromium.ok'
+if (-not (Test-Path -LiteralPath $browserStamp)) {
+    & $pythonPath -m playwright install chromium
+    if ($LASTEXITCODE -eq 0) { Set-Content -LiteralPath $browserStamp -Value 'ok' -Encoding Ascii }
+    else { Write-Warning 'Chua tai duoc Chromium cho Playwright; che do ChatGPT tu dong se dung Google Chrome neu co.' }
+}
 $dashboardUrl = 'http://127.0.0.1:8788'
 $running = $false
 try {

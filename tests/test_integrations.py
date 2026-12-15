@@ -147,3 +147,21 @@ def test_provider_uncertainty_is_classified(status, expected):
     provider = OpenAIProvider(Settings(), FakeVault(), client)
     with pytest.raises(expected):
         provider.generate({"prompt": "A standalone scene"})
+
+
+def test_webp_output_carries_no_source_metadata():
+    import io
+
+    from PIL import Image
+
+    source = Image.new("RGB", (1600, 900), "teal")
+    exif = Image.Exif()
+    exif[0x0131] = "AI image generator"  # Software tag
+    raw = io.BytesIO()
+    source.save(raw, format="PNG", exif=exif.tobytes(),
+                pnginfo=None, icc_profile=b"fake-icc-profile")
+    data = webp(raw.getvalue())
+    for marker in [b"EXIF", b"XMP ", b"ICCP", b"c2pa", b"AI image generator"]:
+        assert marker not in data
+    with Image.open(io.BytesIO(data)) as image:
+        assert not image.info.get("exif") and not image.info.get("xmp") and not image.info.get("icc_profile")

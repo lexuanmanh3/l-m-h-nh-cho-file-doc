@@ -42,7 +42,8 @@ class Settings(BaseModel):
     content_check_column: str = "Check Content"
     image_count_column: str = "SL Ảnh"
     max_rows: int = Field(default=1200, ge=2, le=5000)
-    generation_mode: Literal["api", "chatgpt"] = "api"
+    generation_mode: Literal["api", "chatgpt", "chatgpt_web"] = "api"
+    browser_proxy: str = ""
     image_model: str = "gpt-image-2.6-flare"
     image_size: str = "1536x864"
     image_quality: Literal["low", "medium", "high"] = "medium"
@@ -54,11 +55,17 @@ class Settings(BaseModel):
     monthly_budget_micros: int = Field(default=0, ge=0, le=10_000_000_000)
     image_reserve_micros: int = Field(default=0, ge=0, le=100_000_000)
     planner_reserve_micros: int = Field(default=0, ge=0, le=100_000_000)
-    canva_enabled: bool = False
     google_secret: str = "ai-image-google-oauth"
     google_client_secret: str = "ai-image-google-client"
     openai_secret: str = "ai-image-openai"
-    canva_secret: str = "ai-image-canva"
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_canva(cls, value):
+        # Canva was removed; configs saved by older versions may still carry these keys.
+        if isinstance(value, dict):
+            value = {k: v for k, v in value.items() if k not in {"canva_enabled", "canva_secret"}}
+        return value
 
     @field_validator("sheet_name", "doc_column", "folder_column", "check_column")
     @classmethod
@@ -85,12 +92,20 @@ class Settings(BaseModel):
             raise ValueError("Mỗi mục phải chọn một cột khác nhau")
         return self
 
-    @field_validator("google_secret", "google_client_secret", "openai_secret", "canva_secret")
+    @field_validator("google_secret", "google_client_secret", "openai_secret")
     @classmethod
     def valid_secret(cls, value):
         import re
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", value):
             raise ValueError("Tên secret chỉ chứa chữ, số, dấu - hoặc _")
+        return value
+
+    @field_validator("browser_proxy")
+    @classmethod
+    def valid_proxy(cls, value):
+        from app.browser_ai import proxy_settings
+        value = value.strip()
+        proxy_settings(value)
         return value
 
     @field_validator("spreadsheet_id")

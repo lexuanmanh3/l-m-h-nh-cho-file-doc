@@ -106,12 +106,6 @@ def validate_secret_input(kind, value):
         if not all(data.get(k) for k in ["client_id", "client_secret", "refresh_token"]):
             raise ValueError("Google OAuth JSON cần client_id, client_secret, refresh_token")
         return json.dumps({k: data[k] for k in ["client_id", "client_secret", "refresh_token"]})
-    if kind == "canva":
-        data = json.loads(value)
-        if not data.get("access_token"):
-            raise ValueError("Canva JSON cần access_token; thêm client_id, client_secret, refresh_token để làm mới")
-        return json.dumps({k: v for k, v in data.items() if k in {
-            "access_token", "refresh_token", "client_id", "client_secret", "expires_at"}})
     if kind == "openai" and len(value.strip()) >= 20:
         return value.strip()
     raise ValueError("Secret không hợp lệ")

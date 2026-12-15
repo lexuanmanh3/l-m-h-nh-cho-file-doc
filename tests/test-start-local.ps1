@@ -5,6 +5,8 @@ $testLauncher = Join-Path $testRepoRoot 'scripts\start-local.ps1'
 $testStamp = Join-Path $testRepoRoot '.venv\requirements.sha256'
 $testStampExisted = Test-Path -LiteralPath $testStamp
 $testStampBytes = if ($testStampExisted) { [System.IO.File]::ReadAllBytes($testStamp) } else { $null }
+$testBrowserStamp = Join-Path $testRepoRoot '.venv\playwright-chromium.ok'
+$testBrowserStampExisted = Test-Path -LiteralPath $testBrowserStamp
 $testOriginalLocation = Get-Location
 $testClientPath = Join-Path ([System.IO.Path]::GetTempPath()) ('snapsave-launcher-' + [guid]::NewGuid().ToString('N') + '.json')
 $testClientText = '{"installed":{"client_id":"unit-client.apps.googleusercontent.com","client_secret":"non-sensitive-test-value","note":"Ti' + [char]0x1EBF + 'ng Viet"}}'
@@ -37,6 +39,8 @@ function Start-Process {
 try {
     (Get-FileHash -LiteralPath (Join-Path $testRepoRoot 'requirements.txt') -Algorithm SHA256).Hash |
         Set-Content -LiteralPath $testStamp -Encoding Ascii
+    # Skip the one-time Chromium download in this contract test.
+    Set-Content -LiteralPath $testBrowserStamp -Value 'ok' -Encoding Ascii
     [System.IO.File]::WriteAllText($testClientPath, $testClientText, [System.Text.Encoding]::UTF8)
     . $testLauncher -GoogleClientFile $testClientPath -ConsumeClientFile
     if ($script:importedValue -cne $testClientText) { throw 'Noi dung UTF-8 khong duoc giu nguyen' }
@@ -62,5 +66,6 @@ try {
     if (Test-Path -LiteralPath $testClientPath) { Remove-Item -LiteralPath $testClientPath }
     if ($testStampExisted) { [System.IO.File]::WriteAllBytes($testStamp, $testStampBytes) }
     elseif (Test-Path -LiteralPath $testStamp) { Remove-Item -LiteralPath $testStamp }
+    if (-not $testBrowserStampExisted -and (Test-Path -LiteralPath $testBrowserStamp)) { Remove-Item -LiteralPath $testBrowserStamp }
     Set-Location -LiteralPath $testOriginalLocation.Path
 }

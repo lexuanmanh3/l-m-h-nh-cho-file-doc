@@ -1,0 +1,79 @@
+import pytest
+
+from app.browser_ai import extract_json, proxy_settings, validate_plan
+from app.config import Settings
+from app.engine import active_versions
+from app.providers import ProviderRejected
+from conftest import png, run_next
+
+
+def brief(slug, role="illustration"):
+    return {"slug": slug, "role": role, "section": "Mục", "reason": "Giải thích bằng hình",
+            "alt": "Ảnh minh họa", "prompt": "Một cảnh minh họa độc lập rõ ràng cho bài viết"}
+
+
+def test_proxy_accepts_local_socks5_and_rejects_bad_values():
+    assert proxy_settings("") is None
+    assert proxy_settings("socks5://127.0.0.1:60000") == {"server": "socks5://127.0.0.1:60000"}
+    for bad in ["127.0.0.1:60000", "ftp://127.0.0.1:1", "socks5://127.0.0.1", "socks5://u:p@127.0.0.1:1"]:
+        with pytest.raises(ValueError):
+            proxy_settings(bad)
+    with pytest.raises(ValueError):
+        Settings(browser_proxy="not-a-proxy")
+
+
+def test_extract_json_from_chat_reply_with_fences():
+    reply = 'Đây là kế hoạch:\n```json\n{"images": []}\n```\nChúc bạn thành công'
+    assert extract_json(reply) == {"images": []}
+    with pytest.raises(ProviderRejected):
+        extract_json("Xin lỗi, tôi không thể giúp")
+
+
+def test_validate_plan_requires_one_thumbnail_and_unique_slugs():
+    good = {"images": [brief("anh-bia", "thumbnail"), brief("buoc-mot")]}
+    assert [i["slug"] for i in validate_plan(good, 5)] == ["anh-bia", "buoc-mot"]
+    with pytest.raises(ProviderRejected):
+        validate_plan({"images": [brief("a-b-c"), brief("d-e-f")]}, 5)
+    with pytest.raises(ProviderRejected):
+        validate_plan(good, 1)
+
+
+class FakeChatGPTWeb:
+    def __init__(self):
+        self.plans = self.images = 0
+
+    def plan(self, document):
+        self.plans += 1
+        return [brief("anh-bia", "thumbnail"), brief("buoc-mot")], {"provider": "chatgpt-web"}
+
+    def generate(self, b):
+        self.images += 1
+        return png("orange"), {"provider": "chatgpt-web"}
+
+
+def test_chatgpt_web_mode_runs_pipeline_without_api_budget(system):
+    web = FakeChatGPTWeb()
+    system.engine.browser_factory = lambda s: web
+    system.engine.configure(system.engine.settings().model_copy(update={
+        "generation_mode": "chatgpt_web", "monthly_budget_micros": 0}))
+    ident = system.engine.sync([176])[0]["id"]
+    run_next(system.engine, ident, "plan")
+    run_next(system.engine, ident, "image")
+    run_next(system.engine, ident, "image")
+    job = system.engine.job(ident)
+    assert web.plans == 1 and web.images == 2 and system.ai.image_calls == 0
+    assert not job["charges"] or all(c["reserved_micros"] == 0 for c in job["charges"].values())
+    assert [v["file_name"] for v in active_versions(job)] == ["anh-bia.webp", "buoc-mot.webp"]
+    assert all(v["status"] == "awaiting_review" for v in active_versions(job))
+
+
+def test_chatgpt_web_failure_is_retryable_not_reconcile(system):
+    class Broken(FakeChatGPTWeb):
+        def plan(self, document):
+            raise ProviderRejected("ChatGPT đang hiện captcha")
+    system.engine.browser_factory = lambda s: Broken()
+    system.engine.configure(system.engine.settings().model_copy(update={"generation_mode": "chatgpt_web"}))
+    ident = system.engine.sync([176])[0]["id"]
+    run_next(system.engine, ident, "plan")
+    task = system.engine.job(ident)["tasks"][0]
+    assert task["status"] == "failed" and "captcha" in task["error"]
