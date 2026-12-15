@@ -464,6 +464,14 @@ class Engine:
                 if settings.generation_mode == "api":
                     self.reserve(job["id"], task["id"], owner, settings.image_reserve_micros)
                 raw, meta = self.generator(settings).generate(version["brief"])
+                if settings.generation_mode in BROWSER_MODES:
+                    # A browser source can hand back a picture that belongs to another slot; never reuse it.
+                    # Checked before saving so a retry asks for a fresh picture.
+                    sha = validate(webp(raw))["sha256"]
+                    current = self.job(job["id"])
+                    if any(v.get("checks", {}).get("sha256") == sha for s in current["slots"]
+                           for v in s["versions"] if v["id"] != version["id"]):
+                        raise ProviderRejected("Ảnh nhận về trùng với ảnh khác của bài; bấm Thử lại để tạo lại ảnh này")
                 self.artifacts.write(prefix + "/source.png", raw, "image/png")
                 self.artifacts.write(prefix + "/provider.json", json.dumps(meta).encode(), "application/json")
             data = webp(raw)

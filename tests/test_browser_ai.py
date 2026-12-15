@@ -52,7 +52,7 @@ class FakeChatGPTWeb:
 
     def generate(self, b):
         self.images += 1
-        return png("orange"), {"provider": "chatgpt-web"}
+        return png(["orange", "navy", "olive", "maroon"][self.images % 4]), {"provider": "chatgpt-web"}
 
 
 def test_chatgpt_web_mode_runs_pipeline_without_api_budget(system):
@@ -137,3 +137,25 @@ def test_chat_site_requires_url():
     from app.browser_ai import BrowserSession, ChatSiteWeb
     with pytest.raises(ProviderRejected):
         ChatSiteWeb(BrowserSession("/tmp/unused-profile"), "")
+
+
+def test_duplicate_picture_from_browser_is_rejected_and_retry_gets_new_one(system):
+    class Repeats(FakeChatGPTWeb):
+        def generate(self, b):
+            self.images += 1
+            return png("orange" if self.images <= 2 else "purple"), {"provider": "muse-web"}
+    web = Repeats()
+    system.engine.browser_factory = lambda s: web
+    system.engine.configure(system.engine.settings().model_copy(update={"generation_mode": "muse_web",
+                                                                         "muse_url": "https://muse.example"}))
+    ident = system.engine.sync([176])[0]["id"]
+    run_next(system.engine, ident, "plan")
+    run_next(system.engine, ident, "image")
+    run_next(system.engine, ident, "image")
+    job = system.engine.job(ident)
+    failed = [t for t in job["tasks"] if t["status"] == "failed"]
+    assert len(failed) == 1 and "trùng" in failed[0]["error"]
+    system.engine.retry(ident, failed[0]["id"])
+    run_next(system.engine, ident, "image")
+    shas = [v["checks"]["sha256"] for v in active_versions(system.engine.job(ident))]
+    assert len(shas) == 2 and len(set(shas)) == 2
