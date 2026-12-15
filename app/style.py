@@ -71,3 +71,21 @@ def style_request(paths, description=""):
     if parts:
         parts.append("Ảnh ngang 16:9, mỗi ảnh là một khung riêng, không ghép nhiều ảnh vào một.")
     return " ".join(parts)
+
+
+def describe_locally(paths):
+    """A plain description from the pixels, used when the AI site cannot be asked."""
+    if not paths:
+        return ""
+    colors = palette(paths)
+    brightness, wide = [], 0
+    for path in paths:
+        with Image.open(path) as image:
+            gray = image.convert("L").resize((64, 64))
+            brightness.append(sum(gray.getdata()) / (64 * 64))
+            wide += image.width > image.height * 1.2
+    tone = "nền sáng" if sum(brightness) / len(brightness) > 150 else (
+        "nền tối" if sum(brightness) / len(brightness) < 90 else "độ sáng trung bình")
+    shape = "khung ngang" if wide * 2 >= len(paths) else "khung dọc/vuông"
+    return (f"{tone.capitalize()}, {shape}. Màu chủ đạo: {', '.join(colors)}. "
+            "Giữ cùng bố cục, kiểu chữ và kiểu minh họa như ảnh mẫu.")
