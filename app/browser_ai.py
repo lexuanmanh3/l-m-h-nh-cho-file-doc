@@ -86,6 +86,16 @@ def extract_json(text):
     return found
 
 
+def reply_text(before, text, token):
+    """The reply after our message, without the page's fixed footer (message box, buttons)."""
+    reply = text[text.rfind(token) + len(token):]
+    common = 0
+    while common < min(len(before), len(reply)) and before[-1 - common] == reply[-1 - common]:
+        common += 1
+    reply = reply[:len(reply) - common] if common > 3 else reply
+    return reply.strip(" )\n\t")[:2000].strip()
+
+
 CAPTION = re.compile(r"(?m)^\s*(\d+)\.\s*(.+?)\s+[—–-]\s+(.+?)\.\s*Alt:\s*(.+?)\s*$")
 
 
@@ -419,6 +429,29 @@ class ChatSiteWeb:
             message += "\n" + style_text
         paths = [str(path) for path in style_paths]
         return self.session.call(lambda: self._batch(message, max_images, paths), timeout=self.batch_timeout + 120)
+
+    def describe_style(self, paths):
+        """Ask the site to describe the samples' style in a few lines; returns that text."""
+        prompt = ("Hãy mô tả ngắn gọn phong cách thiết kế chung của các ảnh mẫu đính kèm trong 4-6 dòng: "
+                  "màu nền và màu chủ đạo, bố cục, kiểu chữ, kiểu minh họa/icon, chi tiết trang trí. "
+                  "Chỉ trả lời phần mô tả, không tạo ảnh.")
+        return self.session.call(lambda: self._describe(prompt, [str(p) for p in paths]),
+                                 timeout=self.plan_timeout + 120)
+
+    def _describe(self, prompt, paths):
+        page = self._open()
+        self._attach(page, paths)
+        before = page.inner_text("body")
+        token = self._send(page, prompt)
+        deadline, last, stable_since = time.time() + self.plan_timeout, None, time.time()
+        while time.time() < deadline:
+            page.wait_for_timeout(2000)
+            text = page.inner_text("body")
+            if text != last:
+                last, stable_since = text, time.time()
+            elif token in text and time.time() - stable_since >= self.settle:
+                return reply_text(before, text, token)
+        raise ProviderRejected(f"{self.name} chưa trả mô tả phong cách; thử lại")
 
     def _attach(self, page, paths):
         """Put the style samples into the site's file picker, then give the upload time to finish."""

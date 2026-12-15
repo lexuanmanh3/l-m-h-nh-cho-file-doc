@@ -54,3 +54,25 @@ def test_style_api(system, tmp_path):
         assert client.post("/api/style", content=b"junk", headers=headers).status_code == 400
         assert client.delete("/api/style", headers={"X-App-Request": "1"}).json()["cleared"]
         assert client.get("/api/style").json()["images"] == []
+
+
+def test_describe_locally_and_reply_text(tmp_path):
+    from app.browser_ai import reply_text
+    style.add_image(tmp_path, picture((240, 245, 255)))
+    text = style.describe_locally(style.list_images(tmp_path))
+    assert text.startswith("Nền sáng, khung ngang") and "#" in text
+    before = "Lịch sử cũ\nMessage\nCall"
+    after = "Lịch sử cũ\nYêu cầu (Mã yêu cầu: REQ-1)\nNền xanh nhạt, chữ navy.\nMessage\nCall"
+    assert reply_text(before, after, "REQ-1") == "Nền xanh nhạt, chữ navy."
+
+
+def test_style_describe_falls_back_locally_and_saves(system, tmp_path):
+    env = Environment(data_dir=str(tmp_path))
+    with TestClient(create_app(env, system.engine)) as client:
+        headers = {"X-App-Request": "1"}
+        assert client.post("/api/style/describe", headers=headers).status_code == 400
+        client.post("/api/style", content=picture("navy"), headers={**headers,
+                    "Content-Type": "application/octet-stream"})
+        data = client.post("/api/style/describe", headers=headers).json()
+        assert data["source"] == "local" and data["description"].startswith("Nền tối")
+        assert system.engine.settings().style_description == data["description"]

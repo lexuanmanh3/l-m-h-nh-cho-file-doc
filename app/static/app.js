@@ -291,4 +291,8 @@ $('style-upload').addEventListener('click',()=>action(async()=>{const files=[...
   for(const file of files){const response=await fetch('/api/style',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-App-Request':'1'},body:file});const data=await response.json();if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Không tải được ảnh mẫu.');}
   $('style-file').value='';await loadStyle();},'Đã lưu ảnh mẫu. Các bài tiếp theo sẽ làm theo phong cách này.'));
 $('style-clear').addEventListener('click',()=>action(async()=>{await api('/api/style','DELETE');await loadStyle();},'Đã xóa ảnh mẫu.'));
+$('style-describe').addEventListener('click',()=>action(async()=>{notice('Đang gửi ảnh mẫu cho Muse để lấy phong cách. Có thể mất vài phút…');
+  const data=await api('/api/style/describe','POST',{});$('settings-form').elements.namedItem('style_description').value=data.description;
+  notice(data.source==='muse'?'Đã lấy và lưu phong cách từ Muse. Các bài tiếp theo sẽ làm theo mô tả này.':'Chưa hỏi được Muse'+(data.note?' ('+data.note+')':'')+'. Đã tạo mô tả cơ bản từ màu ảnh mẫu và lưu lại, bạn có thể sửa thêm.');
+}));
 loadStyle();

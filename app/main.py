@@ -215,7 +215,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.8.0"}
+        return {"ok": True, "role": env.service_role, "version": "0.8.1"}
 
     @app.get("/")
     def dashboard(request: Request):
@@ -377,6 +377,30 @@ def create_app(env=None, engine=None):
             raw.extend(chunk)
         name = await asyncio.to_thread(style.add_image, env.data_dir, bytes(raw))
         return {"saved": name}
+
+    @app.post("/api/style/describe")
+    def style_describe(request: Request):
+        """Lấy phong cách: ask Muse to describe the samples (local fallback), then save it in the settings."""
+        require_local()
+        from app import style
+        engine = request.app.state.engine
+        settings = engine.settings()
+        paths = style.list_images(env.data_dir)
+        if not paths:
+            raise HTTPException(400, "Tải ảnh mẫu lên trước khi lấy phong cách")
+        source, note = "local", ""
+        description = ""
+        if settings.muse_url:
+            try:
+                from app.browser_ai import ChatSiteWeb, muse_session
+                web = ChatSiteWeb(muse_session(env.data_dir, settings.browser_proxy), settings.muse_url, "Muse")
+                description, source = web.describe_style(paths), "muse"
+            except Exception as exc:
+                note = str(exc) if isinstance(exc, (ProviderRejected, ValueError)) else type(exc).__name__
+        if not description:
+            description = style.describe_locally(paths)
+        engine.configure(settings.model_copy(update={"style_description": description[:2000]}))
+        return {"description": description[:2000], "source": source, "note": note}
 
     @app.delete("/api/style")
     def style_clear(request: Request):

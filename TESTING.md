@@ -2,6 +2,10 @@
 
 Trạng thái ngày 15/12/2026: **chưa xác nhận production**.
 
+## Nút Lấy phong cách — 0.8.1
+
+Gửi ảnh mẫu cho Muse để mô tả phong cách, lưu vào cài đặt; dự phòng mô tả cục bộ từ màu/độ sáng. Test: mô tả cục bộ, tách trả lời khỏi phần cố định của trang, endpoint lưu vào cài đặt. Chạy bằng Chrome thật trên trang giả lập: đính kèm ảnh mẫu, nhận đúng câu mô tả, bỏ chữ cố định của trang. 101 tests đạt. Chưa chạy với Muse thật.
+
 ## Ảnh mẫu phong cách cho Muse — 0.8.0
 
 Tải ảnh mẫu (tối đa 3, lưu PNG sạch metadata, tối đa 1600 px), rút màu chủ đạo, đính kèm vào mỗi yêu cầu Muse kèm câu yêu cầu làm đúng phong cách. Test: lưu/liệt kê/xóa, giới hạn 3 ảnh, file hỏng, màu chủ đạo, API (kể cả ảnh mẫu lớn hơn 400 KB). Chạy bằng Chrome thật với trang giả lập có ô chọn file hiển thị ảnh mẫu trên trang: ảnh mẫu được đính kèm, không bị lấy nhầm, lấy đúng 3/3 ảnh kết quả. 99 tests đạt. Chưa chạy với Muse thật (chưa biết chắc Muse có ô chọn file chuẩn).
