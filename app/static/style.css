@@ -19,3 +19,5 @@ dialog{width:min(900px,94vw);border:1px solid var(--line);border-radius:12px;pad
 .chatgpt-account>.muse-fields{flex:0 0 100%}
 @media(max-width:1200px){.mode-cards{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:700px){.mode-cards{grid-template-columns:1fr}}
+.chatgpt-account>.muse-simple{flex:0 0 100%}
+.muse-simple .check{margin-bottom:8px}

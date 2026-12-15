@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import time
 import uuid
 from datetime import datetime
@@ -34,6 +35,16 @@ def find_version(job, version_id):
             if version["id"] == version_id:
                 return slot, version
     raise ValueError("Không tìm thấy phiên bản ảnh")
+
+
+def slugify(text, words=8):
+    """ASCII SEO slug from Vietnamese text: 'Kích thước video Facebook' -> 'kich-thuoc-video-facebook'."""
+    import unicodedata
+    text = unicodedata.normalize("NFD", (text or "").replace("đ", "d").replace("Đ", "D"))
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    parts = re.findall(r"[a-z0-9]+", text)[:words]
+    slug = "-".join(parts)[:80].strip("-")
+    return slug if len(slug) >= 3 else ""
 
 
 def file_name(job, version_id, taken=()):
@@ -425,6 +436,8 @@ class Engine:
             raise Conflict("Chế độ ChatGPT nhận kế hoạch từ ChatGPT; không gọi OpenAI API")
         key = f"{job['id']}/plan.json"
         receipt = self.artifacts.read(key)
+        if receipt is None and settings.generation_mode == "muse_web" and settings.simple_prompt:
+            receipt = self.simple_batch(job, settings, key)
         if receipt is None:
             if task["external_pending"]:
                 raise Ambiguous("Lượt phân tích trước chưa rõ kết quả; cần đối soát")
@@ -440,13 +453,42 @@ class Engine:
             item["external_pending"] = ""
             if current["slots"]:
                 return
-            for brief in plan["images"]:
-                version = {"id": uid(), "status": "queued", "created_at": time.time(), "brief": brief,
+            for index, brief in enumerate(plan["images"]):
+                version = {"id": plan.get("version_ids", [])[index] if plan.get("version_ids") else uid(),
+                           "status": "queued", "created_at": time.time(), "brief": brief,
                            "approved": False, "error": ""}
                 current["slots"].append({"id": uid(), "active": version["id"], "versions": [version]})
                 current["tasks"].append(new_task(current["id"], "image", version["id"]))
             current.update(status="processing", planner=plan["provider"], error="")
         update(planned)
+
+    def simple_batch(self, job, settings, key):
+        """Send the whole article plus one short request; keep every picture the AI returns, in order."""
+        results = self.generator(settings).batch(job["document"], settings.simple_prompt_text,
+                                                 settings.max_images)
+        if not results:
+            raise ProviderRejected("AI không trả ảnh nào; xem cửa sổ trình duyệt rồi thử lại")
+        base = slugify(job["source"].get("keyword") or job["document"]["title"]) or "anh"
+        briefs, version_ids, used = [], [], set()
+        for index, item in enumerate(results):
+            version_id = uid()
+            self.artifacts.write(f"{job['id']}/{version_id}/source.png", item["data"], "image/png")
+            slug = slugify(item.get("alt", "")) or (base if index == 0 else f"{base}-{index + 1}")
+            while slug in used:
+                slug = f"{slug}-{index + 1}"
+            used.add(slug)
+            section = (item.get("section") or ("Thumbnail" if index == 0 else f"Ảnh {index + 1}"))[:300]
+            alt = (item.get("alt") or job["document"]["title"])[:400]
+            briefs.append({"slug": slug, "role": "thumbnail" if index == 0 else "illustration",
+                           "section": section, "reason": "AI tự chọn khi làm cả bộ ảnh theo style mẫu",
+                           "alt": alt,
+                           "prompt": f"Làm lại riêng ảnh này theo đúng style mẫu: {section}. Nội dung ảnh: {alt}"})
+            version_ids.append(version_id)
+        receipt = json.dumps({"images": briefs, "version_ids": version_ids,
+                              "provider": {"provider": "muse-web", "mode": "simple"}},
+                             ensure_ascii=False).encode()
+        self.artifacts.write(key, receipt, "application/json")
+        return receipt
 
     def image(self, job, task, owner, settings, update):
         slot, version = find_version(job, task["version_id"])
