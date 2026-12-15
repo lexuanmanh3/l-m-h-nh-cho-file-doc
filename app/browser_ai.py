@@ -7,6 +7,7 @@ bound to the thread that started it.
 Automating ChatGPT's web interface is against OpenAI's terms and the account may be limited.
 Captchas or interface changes stop the run with a clear error instead of retrying blindly.
 """
+import hashlib
 import json
 import os
 import re
@@ -108,6 +109,7 @@ class BrowserSession:
         self.playwright = self.context = None
         self.closed = True
         self.login_process = None
+        self.used_images = set()
 
     def login_window_open(self):
         return bool(self.login_process and self.login_process.poll() is None)
@@ -345,8 +347,18 @@ def muse_session(data_dir, proxy=""):
 
 
 COMPOSER_ANY = "textarea:visible, [contenteditable='true']:visible"
-IMAGES_JS = """() => [...document.images].filter(i => i.naturalWidth >= 512 && i.naturalHeight >= 256)
-    .map(i => ({src: i.currentSrc || i.src, w: i.naturalWidth}))"""
+IMAGES_JS = """(token) => {
+    // Only images that come after the message carrying this request's token, in page order.
+    let anchor = null;
+    if (token) {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) if (walker.currentNode.nodeValue.includes(token)) anchor = walker.currentNode;
+    }
+    return [...document.images]
+        .filter(i => i.naturalWidth >= 512 && i.naturalHeight >= 256)
+        .filter(i => !anchor || (anchor.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING))
+        .map(i => ({src: i.currentSrc || i.src, w: i.naturalWidth}));
+}"""
 FETCH_JS = """async (src) => { const r = await fetch(src); const b = new Uint8Array(await r.arrayBuffer());
     let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
     return btoa(s); }"""
@@ -359,12 +371,13 @@ class ChatSiteWeb:
     then watches the page for new text and new large images until both stop changing.
     """
 
-    def __init__(self, session, url, name="Muse", max_images=10, plan_timeout=300, image_timeout=420,
-                 settle=8):
+    def __init__(self, session, url, name="Muse", max_images=10, plan_timeout=600, image_timeout=900,
+                 settle=10, load_timeout=90):
         if not url.startswith("https://"):
             raise ProviderRejected(f"Chưa nhập địa chỉ {name} trong Cài đặt")
         self.session, self.url, self.name, self.max_images = session, url, name, max_images
         self.plan_timeout, self.image_timeout, self.settle = plan_timeout, image_timeout, settle
+        self.load_timeout = load_timeout
 
     def open_login(self):
         self.session.open_plain(self.url)
@@ -391,14 +404,24 @@ class ChatSiteWeb:
     # ---- browser thread only ----
     def _open(self):
         page = self.session.page()
-        page.goto(self.url, wait_until="domcontentloaded")
+        page.goto(self.url, wait_until="domcontentloaded", timeout=self.load_timeout * 1000)
         try:
-            page.wait_for_selector(COMPOSER_ANY, timeout=30_000)
+            page.wait_for_selector(COMPOSER_ANY, timeout=self.load_timeout * 1000)
         except Exception:
             if page.locator(CAPTCHA).count():
                 raise ProviderRejected(f"{self.name} đang hiện captcha; bấm Đăng nhập {self.name} để xử lý") from None
             raise ProviderRejected(f"Không thấy ô nhập tin nhắn của {self.name}; có thể chưa đăng nhập "
                                    f"hoặc giao diện đã đổi") from None
+        # Through a slow proxy, old conversation images keep loading after the message box appears.
+        # Wait until the set of images stops changing so they are not mistaken for new results.
+        deadline, last, stable_since = time.time() + self.load_timeout, None, time.time()
+        while time.time() < deadline:
+            current = sorted(i["src"] for i in page.evaluate(IMAGES_JS, ""))
+            if current != last:
+                last, stable_since = current, time.time()
+            elif time.time() - stable_since >= 5:
+                break
+            page.wait_for_timeout(1000)
         return page
 
     def _status(self):
@@ -410,11 +433,12 @@ class ChatSiteWeb:
 
     def _ask(self, prompt, want_image):
         page = self._open()
-        before_images = {i["src"] for i in page.evaluate(IMAGES_JS)}
+        token = "REQ-" + os.urandom(4).hex().upper()
+        before_images = {i["src"] for i in page.evaluate(IMAGES_JS, "")}
         before_text = page.inner_text("body")
         box = page.locator(COMPOSER_ANY).last
         box.click()
-        box.fill(prompt)
+        box.fill(prompt + f"\n(Mã yêu cầu: {token})")
         page.wait_for_timeout(300)
         box.press("Enter")
         deadline = time.time() + (self.image_timeout if want_image else self.plan_timeout)
@@ -424,7 +448,8 @@ class ChatSiteWeb:
             if page.locator(CAPTCHA).count():
                 raise ProviderRejected(f"{self.name} đang hiện captcha; xử lý trong cửa sổ rồi thử lại")
             text = page.inner_text("body")
-            new_images = [i for i in page.evaluate(IMAGES_JS) if i["src"] not in before_images]
+            new_images = [i for i in page.evaluate(IMAGES_JS, token)
+                          if i["src"] not in before_images and i["src"] not in self.session.used_images]
             state = (len(text), tuple(i["src"] for i in new_images))
             if state != last_state:
                 last_state, stable_since = state, time.time()
@@ -433,15 +458,23 @@ class ChatSiteWeb:
                 continue
             if want_image and new_images:
                 best = max(new_images, key=lambda i: i["w"])
-                return self._download(page, best["src"])
-            if not want_image and text != before_text:
+                data = self._download(page, best["src"])
+                digest = hashlib.sha256(data).hexdigest()
+                if digest in self.session.used_images:
+                    before_images.add(best["src"])
+                    continue
+                # Never hand the same picture to two image slots, even if it shows up again later.
+                self.session.used_images.update({best["src"], digest})
+                return data
+            reply = text[text.rfind(token) + len(token):] if token in text else ""
+            if not want_image and reply and text != before_text:
                 try:
-                    extract_json(text)
-                    return text
+                    extract_json(reply)
+                    return reply
                 except ProviderRejected:
                     pass  # The reply may still be streaming; keep waiting.
         if want_image:
-            raise ProviderRejected(f"{self.name} không trả ảnh trong thời gian chờ")
+            raise ProviderRejected(f"{self.name} không trả ảnh trong {self.image_timeout // 60} phút")
         raise SafeRetry(f"{self.name} chưa trả kế hoạch ảnh; tác vụ sẽ được thử lại")
 
     @staticmethod
