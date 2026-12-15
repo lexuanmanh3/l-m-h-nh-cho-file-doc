@@ -32,10 +32,23 @@ if (-not (Test-Path -LiteralPath $browserStamp)) {
 }
 $dashboardUrl = 'http://127.0.0.1:8788'
 $running = $false
+$expectedVersion = ''
+$versionMatch = Select-String -LiteralPath (Join-Path $repoRoot 'pyproject.toml') -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+if ($versionMatch) { $expectedVersion = $versionMatch.Matches[0].Groups[1].Value }
 try {
     $health = Invoke-RestMethod -Uri ($dashboardUrl + '/healthz') -TimeoutSec 2
     $running = $health.ok -eq $true
 } catch {}
+if ($running -and $expectedVersion -and $health.version -ne $expectedVersion) {
+    # A server from an older copy of the code is still running; stop it so the new code loads.
+    Write-Host ('Dang tat ban cu ' + $health.version + ' de chay ban ' + $expectedVersion)
+    try {
+        Get-NetTCPConnection -LocalPort 8788 -State Listen -ErrorAction Stop |
+            ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+    } catch {}
+    Start-Sleep -Seconds 2
+    $running = $false
+}
 if (-not $running) {
     $logId = Get-Date -Format 'yyyyMMdd-HHmmss'
     $serverProcess = Start-Process -FilePath $pythonPath -WindowStyle Hidden -WorkingDirectory $repoRoot `

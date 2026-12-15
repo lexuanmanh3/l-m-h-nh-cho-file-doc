@@ -11,7 +11,7 @@ const labels = {awaiting_plan:'Chờ kế hoạch ChatGPT',awaiting_image:'Chờ
 const money = (micros) => new Intl.NumberFormat('vi-VN',{style:'currency',currency:'USD',maximumFractionDigits:3}).format((micros || 0)/1000000);
 function element(tag, text, cls) { const node=document.createElement(tag); if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node; }
 function notice(text,error=false){$('notice').textContent=text;$('notice').className=error?'error':'';$('notice').hidden=false;}
-async function api(path, method='GET', body){const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-App-Request':'1'},body:body===undefined?undefined:JSON.stringify(body)});let data;try{data=await response.json();}catch{throw new Error('Máy chủ chưa trả dữ liệu hợp lệ');}if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Dữ liệu nhập chưa hợp lệ');return data;}
+async function api(path, method='GET', body){const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-App-Request':'1'},body:body===undefined?undefined:JSON.stringify(body)});let data;try{data=await response.json();}catch{throw new Error('Máy chủ chưa trả dữ liệu hợp lệ');}if(response.status===404&&data.detail==='Not Found')throw new Error('Máy chủ đang chạy bản cũ. Tắt hẳn ứng dụng (hoặc khởi động lại máy) rồi mở lại start-local.cmd.');if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Dữ liệu nhập chưa hợp lệ');return data;}
 async function action(fn,success){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();if(success)notice(success);await refresh();}catch(error){notice(error.message,true);}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
 function view(name){document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!==name);document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('active',n.dataset.view===name));if(name==='settings'&&state&&!loadedSheetId&&!schemaLoading&&(state.google_login?.connected||state.mode==='production'))loadSheetSchema();}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));
@@ -143,7 +143,7 @@ function renderLocalMode(){
   $('cost').closest('article').hidden=manual;
   document.querySelector('.stats').classList.toggle('chatgpt-mode',manual);
   $('automation-status').closest('section').hidden=!state.settings.auto_scan_enabled;
-  $('settings-form').elements.namedItem('generation_mode').querySelectorAll('option[value="chatgpt"],option[value="chatgpt_web"]').forEach(option=>option.disabled=!local);
+  $('settings-form').querySelectorAll('input[name="generation_mode"]:not([value="api"])').forEach(option=>option.disabled=!local);
   apiSettingsVisibility($('settings-form').elements.namedItem('generation_mode').value);
   renderGoogleLogin();
 }
@@ -151,7 +151,9 @@ function apiSettingsVisibility(mode){
   const manual=mode!=='api';
   document.querySelectorAll('[data-api-only]').forEach(node=>{node.hidden=manual;node.querySelectorAll('input,select,textarea').forEach(input=>input.disabled=manual);});
   document.querySelectorAll('[data-web-only]').forEach(node=>{node.hidden=mode!=='chatgpt_web';});
-  $('ai-mode-help').textContent=mode==='chatgpt'?'Sao chép prompt sang ChatGPT, sau đó tải ảnh về và nhập vào ứng dụng.':mode==='chatgpt_web'?'Ứng dụng tự gửi prompt trong cửa sổ ChatGPT riêng và lấy ảnh về. Đăng nhập một lần, các lần sau dùng lại phiên đã lưu.':'Ứng dụng tự phân tích và tạo ảnh bằng API. Dùng key riêng và đặt giới hạn chi phí bên dưới để chạy.';
+  $('ai-mode-help').textContent=mode==='chatgpt'?'Lấy prompt trong từng bài, dán vào ChatGPT, tải ảnh về rồi nhập lại vào đúng ô.':mode==='chatgpt_web'?'':'Nhập API key và đặt giới hạn chi phí bên dưới.';
+  $('ai-mode-help').hidden=!$('ai-mode-help').textContent;
+  document.querySelectorAll('.mode-card').forEach(card=>card.classList.toggle('selected',card.querySelector('input').value===mode));
   const services=$('secret-kind');
   if(manual){
     if(services.value==='openai')services.value='google';
@@ -160,7 +162,7 @@ function apiSettingsVisibility(mode){
     services.append(openAISecretOption);
   }
 }
-$('settings-form').elements.namedItem('generation_mode').addEventListener('change',event=>apiSettingsVisibility(event.target.value));
+$('settings-form').querySelectorAll('input[name="generation_mode"]').forEach(radio=>radio.addEventListener('change',event=>apiSettingsVisibility(event.target.value)));
 $('draft-form').addEventListener('submit',event=>{
   event.preventDefault();const form=event.currentTarget;
   const draft=Object.fromEntries(new FormData(form));draft.row=Number(draft.row);
@@ -275,8 +277,7 @@ $('settings-form').addEventListener('invalid',event=>{
 
 
 
-function browserStatusText(data){return data.captcha?'Đang có captcha: xử lý trong cửa sổ ChatGPT.':data.logged_in?'Đã đăng nhập ChatGPT.':'Chưa đăng nhập: đăng nhập trong cửa sổ vừa mở rồi bấm lại để kiểm tra.';}
-$('chatgpt-browser-open').addEventListener('click',()=>action(async()=>{
-  const data=await api('/api/browser/chatgpt/open','POST',{});
-  $('chatgpt-browser-status').textContent=browserStatusText(data);
-}));
+function browserStatusText(data){if(data.login_window_open)return 'Cửa sổ đăng nhập đang mở. Đăng nhập xong hãy đóng cửa sổ đó rồi bấm Kiểm tra.';if(data.captcha)return 'ChatGPT đang hiện captcha. Bấm Đăng nhập ChatGPT để xử lý trong cửa sổ.';if(data.error)return 'Chưa kiểm tra được ('+data.error+').';return data.logged_in?'✓ Đã đăng nhập. Ứng dụng sẽ tự tạo ảnh bằng ChatGPT.':'Chưa đăng nhập.';}
+function showBrowserStatus(data){const node=$('chatgpt-browser-status');node.textContent=browserStatusText(data);node.className=data.logged_in?'ok':'';}
+$('chatgpt-browser-open').addEventListener('click',()=>action(async()=>showBrowserStatus(await api('/api/browser/chatgpt/open','POST',{}))));
+$('chatgpt-browser-check').addEventListener('click',()=>action(async()=>showBrowserStatus(await api('/api/browser/chatgpt/status'))));

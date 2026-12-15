@@ -1,14 +1,17 @@
 """Drive chatgpt.com in a dedicated, persistent browser profile on the local machine.
 
-The person signs in once in the window this module opens; the session stays in the profile folder
-so later runs reuse it. All Playwright calls run on one dedicated thread, because the sync API is
+The person signs in once in a plain Chrome window (no automation flags, so "Continue with Google"
+works); the session stays in the profile folder and later automated runs reuse it. All Playwright calls run on one dedicated thread, because the sync API is
 bound to the thread that started it.
 
 Automating ChatGPT's web interface is against OpenAI's terms and the account may be limited.
 Captchas or interface changes stop the run with a clear error instead of retrying blindly.
 """
 import json
+import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -51,6 +54,16 @@ def proxy_settings(value):
     return {"server": f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"}
 
 
+def chrome_path():
+    """Locate an installed Google Chrome, or None."""
+    candidates = [shutil.which("chrome"), shutil.which("google-chrome"), shutil.which("google-chrome-stable")]
+    for base in [os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")]:
+        if base:
+            candidates.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
+    candidates.append("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    return next((c for c in candidates if c and os.path.isfile(c)), None)
+
+
 def extract_json(text):
     """Pull the first JSON object out of a chat reply, ignoring Markdown fences or extra prose."""
     text = re.sub(r"```(?:json)?", "", text or "")
@@ -85,12 +98,34 @@ class BrowserSession:
         self.lock = threading.Lock()
         self.playwright = self.context = None
         self.closed = True
+        self.login_process = None
+
+    def login_window_open(self):
+        return bool(self.login_process and self.login_process.poll() is None)
+
+    def open_plain(self, url, executable=None):
+        """Open a normal browser window on the profile for signing in. Automation stays off meanwhile."""
+        def start():
+            if self.login_window_open():
+                return
+            self._close()
+            path = executable or chrome_path()
+            if not path:
+                from playwright.sync_api import sync_playwright
+                with sync_playwright() as pw:
+                    path = pw.chromium.executable_path
+            self.profile_dir.mkdir(parents=True, exist_ok=True)
+            self.login_process = subprocess.Popen(
+                [path, f"--user-data-dir={self.profile_dir}", "--no-first-run", "--no-default-browser-check", url])
+        self.call(start, timeout=120)
 
     def call(self, fn, timeout=900):
         with self.lock:
             return self.executor.submit(fn).result(timeout=timeout)
 
     def _launch(self):
+        if self.login_window_open():
+            raise ProviderRejected("Cửa sổ đăng nhập ChatGPT đang mở; đăng nhập xong hãy đóng cửa sổ đó")
         if self.context and not self.closed:
             return self.context
         self._close()
@@ -102,6 +137,7 @@ class BrowserSession:
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         self.playwright = sync_playwright().start()
         options = {"headless": False, "viewport": None, "accept_downloads": True,
+                   "ignore_default_args": ["--enable-automation"],
                    "args": ["--disable-blink-features=AutomationControlled"]}
         proxy = proxy_settings(self.proxy)
         if proxy:
@@ -144,10 +180,13 @@ class ChatGPTWeb:
 
     # ---- public API, safe to call from any thread ----
     def open_login(self):
-        return self.session.call(self._open_login, timeout=120)
+        self.session.open_plain(CHATGPT_URL)
+        return {"logged_in": False, "captcha": False, "login_window_open": True}
 
     def status(self):
-        return self.session.call(self._status, timeout=60)
+        if self.session.login_window_open():
+            return {"logged_in": False, "captcha": False, "login_window_open": True}
+        return self.session.call(self._status, timeout=90)
 
     def plan(self, document):
         schema = ImagePlan.model_json_schema()
@@ -164,12 +203,6 @@ class ChatGPTWeb:
         return data, {"provider": "chatgpt-web"}
 
     # ---- browser thread only ----
-    def _open_login(self):
-        page = self.session.page()
-        page.goto(CHATGPT_URL, wait_until="domcontentloaded")
-        page.bring_to_front()
-        return self._status_of(page)
-
     def _status(self):
         page = self.session.page()
         if "chatgpt.com" not in page.url:

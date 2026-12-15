@@ -11,7 +11,7 @@
 <section id="chatgpt-draft" class="panel settings-panel" hidden><h2>Local + ChatGPT</h2><p>Tạo kế hoạch trong ChatGPT → tạo riêng từng ảnh → nhập ảnh vào đúng ô → xem trước → upload Drive và duyệt. Không cần OpenAI API key hoặc Cloud Billing để xử lý ảnh local.</p><details><summary>Nhập bài thủ công khi chưa kết nối Google</summary><p class="help">Bản nháp chỉ được xử lý trên máy. Trước khi upload, ứng dụng phải đọc lại Sheet/Doc và kiểm tra quyền folder. Không tự tích Check hình.</p><form id="draft-form"><div class="two-col"><label>Dòng trong Sheet<input name="row" type="number" min="2" max="5000" required></label><label>Tiêu đề bài<input name="title" maxlength="300" required></label></div><label>Link Google Doc<input name="doc_url" type="url" required></label><label>Link folder trong cột Hình<input name="folder_url" type="url" required></label><label>Nội dung bài viết<textarea name="text" rows="8" minlength="20" maxlength="80000" required></textarea></label><button class="primary" type="submit">Nhận bản nháp local</button></form></details></section>
 <section class="panel automation-panel"><div><h2>Tự động tiếp nhận bài từ Sheet</h2><p id="automation-status">Chế độ tự động đang tắt.</p><small id="automation-detail"></small></div><div><button id="auto-settings" class="secondary">Thiết lập tự động</button><button id="auto-scan" class="secondary">Quét Sheet ngay</button></div></section>
 <div class="section-heading"><h2>Danh sách xử lý <span id="job-count">0</span></h2><div><button id="dispatch" class="secondary">Gửi lại hàng đợi</button><button id="local-run" class="secondary" hidden>Chạy tác vụ local tiếp theo</button></div></div>
-<div id="jobs"></div><div id="empty" class="empty panel"><div class="empty-icon">▧</div><h2>Bộ ảnh đầu tiên bắt đầu từ bài viết</h2><p>Chọn ChatGPT để nhận ảnh từ cuộc trò chuyện, hoặc OpenAI API để tạo ảnh tự động. Kết nối Google khi cần đọc bài và upload.</p><button data-view="settings" class="primary">Mở cấu hình →</button></div>
+<div id="jobs"></div><div id="empty" class="empty panel"><div class="empty-icon">▧</div><h2>Bộ ảnh đầu tiên bắt đầu từ bài viết</h2><p>Vào Cài đặt: đăng nhập Google, chọn Sheet và cột, chọn ChatGPT tự động rồi đăng nhập ChatGPT một lần. Sau đó quay lại đây tiếp nhận bài.</p><button data-view="settings" class="primary">Mở cấu hình →</button></div>
 </section>
 <section id="settings" class="view" hidden>
 <div class="simple-settings">
@@ -47,13 +47,18 @@
     <p class="help">Ứng dụng tích cột check này sau khi bạn duyệt đủ ảnh và ảnh đã được kiểm tra trên Drive.</p>
   </fieldset>
   <fieldset><legend><span class="step-number">3</span> AI tạo ảnh</legend>
-    <label>Cách tạo ảnh<select name="generation_mode"><option value="chatgpt">ChatGPT — tạo và nhập ảnh từ cuộc trò chuyện</option><option value="chatgpt_web">ChatGPT tự động — trình duyệt riêng, đăng nhập một lần</option><option value="api">OpenAI API — tạo ảnh tự động, tính phí riêng</option></select></label>
-    <p id="ai-mode-help" class="help">Sao chép prompt sang ChatGPT, sau đó tải ảnh về và nhập vào ứng dụng.</p>
-    <div data-web-only hidden>
-      <p class="help warning">Tự động hóa giao diện ChatGPT trái điều khoản của OpenAI; tài khoản có thể bị hạn chế. Gặp captcha hoặc giao diện đổi, tác vụ sẽ dừng và báo lỗi.</p>
-      <label>Proxy (tùy chọn)<input name="browser_proxy" placeholder="socks5://127.0.0.1:60000" autocomplete="off" spellcheck="false"></label>
-      <p class="help">Để trống nếu không dùng proxy. Lưu cấu hình trước khi mở trình duyệt để áp dụng proxy.</p>
-      <div class="image-actions"><button id="chatgpt-browser-open" type="button" class="secondary">Mở trình duyệt ChatGPT</button><span id="chatgpt-browser-status" class="help"></span></div>
+    <div class="mode-cards" role="radiogroup" aria-label="Cách tạo ảnh">
+      <label class="mode-card"><input type="radio" name="generation_mode" value="chatgpt_web"><span><strong>ChatGPT tự động</strong><small>Khuyên dùng. Đăng nhập một lần, ứng dụng tự tạo ảnh.</small></span></label>
+      <label class="mode-card"><input type="radio" name="generation_mode" value="chatgpt"><span><strong>ChatGPT làm tay</strong><small>Bạn tự dán prompt vào ChatGPT và tải ảnh lên.</small></span></label>
+      <label class="mode-card"><input type="radio" name="generation_mode" value="api"><span><strong>OpenAI API</strong><small>Cần API key, tính phí theo lượt.</small></span></label>
+    </div>
+    <p id="ai-mode-help" class="help"></p>
+    <div data-web-only class="chatgpt-account" hidden>
+      <div><strong>Tài khoản ChatGPT</strong><p id="chatgpt-browser-status">Chưa kiểm tra.</p></div>
+      <button id="chatgpt-browser-open" type="button" class="primary">Đăng nhập ChatGPT</button>
+      <button id="chatgpt-browser-check" type="button" class="secondary">Kiểm tra</button>
+      <p class="help">Bấm Đăng nhập ChatGPT: một cửa sổ Chrome riêng mở ra, chọn Tiếp tục với Google và đăng nhập Gmail như bình thường. Xong thì <b>đóng cửa sổ đó</b> rồi bấm Kiểm tra. Từ lần sau ứng dụng tự dùng phiên này để tạo ảnh.</p>
+      <p class="help warning">Lưu ý: tự động hóa ChatGPT trái điều khoản của OpenAI, tài khoản có thể bị hạn chế.</p>
     </div>
     <div data-api-only hidden>
       <label>OpenAI API key<input id="ai-key" type="password" autocomplete="off" placeholder="Để trống để dùng key đã lưu"></label>

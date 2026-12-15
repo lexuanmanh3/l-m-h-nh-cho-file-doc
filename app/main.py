@@ -45,7 +45,7 @@ def services(env):
 
 def chatgpt_web(env, settings):
     from app.browser_ai import ChatGPTWeb, chatgpt_session
-    return ChatGPTWeb(chatgpt_session(env.data_dir, settings.browser_proxy), settings.max_images)
+    return ChatGPTWeb(chatgpt_session(env.data_dir), settings.max_images)
 
 
 def authenticate(request, env):
@@ -195,7 +195,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.5.0"}
+        return {"ok": True, "role": env.service_role, "version": "0.5.1"}
 
     @app.get("/")
     def dashboard(request: Request):

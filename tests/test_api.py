@@ -35,3 +35,12 @@ def test_production_rejects_unsigned_requests_and_wrong_role(system):
 def test_untrusted_host_cannot_access_development_dashboard(system):
     with TestClient(create_app(Environment(), system.engine), base_url="http://evil.example") as client:
         assert client.get("/").status_code == 403
+
+
+def test_health_version_matches_pyproject(system):
+    import re
+    from pathlib import Path
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    expected = re.search(r'^version = "([^"]+)"', pyproject.read_text(), re.M).group(1)
+    with TestClient(create_app(Environment(), system.engine)) as client:
+        assert client.get("/healthz").json()["version"] == expected
