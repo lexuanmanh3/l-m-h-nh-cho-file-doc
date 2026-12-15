@@ -23,8 +23,12 @@ def test_proxy_accepts_local_socks5_and_rejects_bad_values():
 
 
 def test_extract_json_from_chat_reply_with_fences():
-    reply = 'Đây là kế hoạch:\n```json\n{"images": []}\n```\nChúc bạn thành công'
-    assert extract_json(reply) == {"images": []}
+    reply = 'Đây là kế hoạch:\n```json\n{"images": [{"slug": "anh-bia"}]}\n```\nChúc bạn thành công'
+    assert extract_json(reply) == {"images": [{"slug": "anh-bia"}]}
+    # The page also shows the prompt (with the schema); only the last plan-shaped object counts.
+    page = ('Schema {"properties": {"images": {"type": "array"}}} ... '
+            '{"images": [{"slug": "cu"}]} rồi {"images": [{"slug": "moi"}]}')
+    assert extract_json(page)["images"][0]["slug"] == "moi"
     with pytest.raises(ProviderRejected):
         extract_json("Xin lỗi, tôi không thể giúp")
 
@@ -112,3 +116,24 @@ def test_local_loop_processes_chatgpt_web_jobs_without_auto_scan(system):
     assert web.plans == 1 and web.images == 2
     assert system.engine.run_local_once()["status"] == "idle"
     assert system.engine.job(ident)["status"] == "awaiting_review"
+
+
+def test_muse_mode_uses_browser_provider_and_validates_url(system):
+    web = FakeChatGPTWeb()
+    modes = []
+    system.engine.browser_factory = lambda s: modes.append(s.generation_mode) or web
+    system.engine.configure(system.engine.settings().model_copy(update={
+        "generation_mode": "muse_web", "muse_url": "https://muse.example/chat",
+        "browser_proxy": "socks5://127.0.0.1:60000"}))
+    system.engine.sync([176])
+    for _ in range(3):
+        system.engine.run_local_once()
+    assert web.images == 2 and set(modes) == {"muse_web"}
+    with pytest.raises(ValueError):
+        Settings(muse_url="http://muse.example")
+
+
+def test_chat_site_requires_url():
+    from app.browser_ai import BrowserSession, ChatSiteWeb
+    with pytest.raises(ProviderRejected):
+        ChatSiteWeb(BrowserSession("/tmp/unused-profile"), "")

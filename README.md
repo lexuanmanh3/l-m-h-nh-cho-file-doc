@@ -52,6 +52,10 @@ Rủi ro: tự động hóa giao diện ChatGPT trái điều khoản của Open
 
 start-local.cmd so sánh phiên bản máy chủ đang chạy với `pyproject.toml`; nếu đang chạy bản cũ (ví dụ sau khi chép code mới đè lên), nó tự tắt bản cũ rồi chạy bản mới.
 
+## Muse tự động (qua proxy)
+
+Chọn thẻ **Muse tự động**, dán **Địa chỉ Muse** (trang chat mới) và **Proxy 9proxy** dạng `socks5://127.0.0.1:PORT` (bật 9proxy trước), bấm **Lưu cấu hình**, rồi **Đăng nhập Muse**. Cửa sổ Chrome riêng (profile `data/browser/muse`) mở qua proxy; đăng nhập, đóng cửa sổ, bấm **Kiểm tra**. Ứng dụng không dựa vào cấu trúc HTML riêng của Muse: nó gõ vào ô nhập tin nhắn, nhấn Enter, chờ trang ngừng thay đổi rồi lấy JSON kế hoạch (đối tượng cuối cùng có danh sách `images`) hoặc ảnh lớn mới xuất hiện. Proxy chỉ áp dụng cho Muse, không áp dụng cho ChatGPT. Muse có thể cấm tự động hóa; tài khoản có thể bị hạn chế.
+
 ## Google OAuth và tùy chọn API
 
 Google My Drive dùng OAuth của tài khoản có quyền đọc Sheet/Docs và ghi vào folder ảnh. Bản local có nút **Đăng nhập Google**: thiết lập OAuth Desktop client một lần bằng file JSON, rồi chọn tài khoản/cấp quyền trên trang Google và tự quay về dashboard. Email được xác minh qua OpenID; token/client được mã hóa DPAPI. Có PKCE, state gắn với cookie, nonce và thời hạn 10 phút; không ghi mã callback vào access log. Có thể đổi tài khoản hoặc ngắt kết nối trên máy, không xóa ảnh/tiến độ. Đăng nhập là kết nối Google cho ứng dụng local; dashboard vẫn chỉ truy cập qua loopback, Cloud vẫn dùng IAP. Xem SETUP. OAuth Testing có thể hết hạn; cần hoàn thiện consent trước khi vận hành lâu dài.

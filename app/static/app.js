@@ -135,7 +135,7 @@ function renderLocalMode(){
   const local=state.mode==='development';
   const manual=state.settings.generation_mode!=='api';
   $('chatgpt-draft').hidden=!(local&&state.settings.generation_mode==='chatgpt');
-  $('mode').textContent=local?({chatgpt:'Local · ChatGPT',chatgpt_web:'Local · ChatGPT tự động'}[state.settings.generation_mode]||'Local · OpenAI API'):'Cloud · có bảo vệ';
+  $('mode').textContent=local?({chatgpt:'Local · ChatGPT',chatgpt_web:'Local · ChatGPT tự động',muse_web:'Local · Muse tự động'}[state.settings.generation_mode]||'Local · OpenAI API'):'Cloud · có bảo vệ';
   $('cloud-project').textContent=local?'Chạy trên máy của bạn. Không cần Cloud Billing cho dashboard và xử lý ảnh local.':('Google Cloud Project: '+state.cloud_project);
   $('secret-help').textContent=local?(manual?'Chế độ ChatGPT không cần OpenAI API key. Kết nối Google để ứng dụng tự đọc bài và upload Drive. Thông tin kết nối được lưu mã hóa trên máy.':'Thông tin kết nối được lưu mã hóa trên máy. OpenAI API key chỉ dùng cho chế độ API.'):'Khóa được thêm thành phiên bản Secret Manager mới.';
   if(manual)$('budget').textContent='Chế độ ChatGPT: không gọi OpenAI API';
@@ -150,8 +150,8 @@ function renderLocalMode(){
 function apiSettingsVisibility(mode){
   const manual=mode!=='api';
   document.querySelectorAll('[data-api-only]').forEach(node=>{node.hidden=manual;node.querySelectorAll('input,select,textarea').forEach(input=>input.disabled=manual);});
-  document.querySelectorAll('[data-web-only]').forEach(node=>{node.hidden=mode!=='chatgpt_web';});
-  $('ai-mode-help').textContent=mode==='chatgpt'?'Lấy prompt trong từng bài, dán vào ChatGPT, tải ảnh về rồi nhập lại vào đúng ô.':mode==='chatgpt_web'?'':'Nhập API key và đặt giới hạn chi phí bên dưới.';
+  document.querySelectorAll('[data-web-only]').forEach(node=>{node.hidden=node.dataset.webOnly!==mode;});
+  $('ai-mode-help').textContent=mode==='chatgpt'?'Lấy prompt trong từng bài, dán vào ChatGPT, tải ảnh về rồi nhập lại vào đúng ô.':mode.endsWith('_web')?'':'Nhập API key và đặt giới hạn chi phí bên dưới.';
   $('ai-mode-help').hidden=!$('ai-mode-help').textContent;
   document.querySelectorAll('.mode-card').forEach(card=>card.classList.toggle('selected',card.querySelector('input').value===mode));
   const services=$('secret-kind');
@@ -277,7 +277,9 @@ $('settings-form').addEventListener('invalid',event=>{
 
 
 
-function browserStatusText(data){if(data.login_window_open)return 'Cửa sổ đăng nhập đang mở. Đăng nhập xong hãy đóng cửa sổ đó rồi bấm Kiểm tra.';if(data.captcha)return 'ChatGPT đang hiện captcha. Bấm Đăng nhập ChatGPT để xử lý trong cửa sổ.';if(data.error)return 'Chưa kiểm tra được ('+data.error+').';return data.logged_in?'✓ Đã đăng nhập. Ứng dụng sẽ tự tạo ảnh bằng ChatGPT.':'Chưa đăng nhập.';}
-function showBrowserStatus(data){const node=$('chatgpt-browser-status');node.textContent=browserStatusText(data);node.className=data.logged_in?'ok':'';}
-$('chatgpt-browser-open').addEventListener('click',()=>action(async()=>showBrowserStatus(await api('/api/browser/chatgpt/open','POST',{}))));
-$('chatgpt-browser-check').addEventListener('click',()=>action(async()=>showBrowserStatus(await api('/api/browser/chatgpt/status'))));
+function browserStatusText(data,name){if(data.login_window_open)return 'Cửa sổ đăng nhập đang mở. Đăng nhập xong hãy đóng cửa sổ đó rồi bấm Kiểm tra.';if(data.captcha)return name+' đang hiện captcha. Bấm Đăng nhập '+name+' để xử lý trong cửa sổ.';if(data.error)return 'Chưa sẵn sàng: '+data.error;return data.logged_in?'✓ Đã đăng nhập. Ứng dụng sẽ tự tạo ảnh bằng '+name+'.':'Chưa đăng nhập.';}
+for(const [site,name] of [['chatgpt','ChatGPT'],['muse','Muse']]){
+  const show=data=>{const node=$(site+'-browser-status');node.textContent=browserStatusText(data,name);node.className=data.logged_in?'ok':'';};
+  $(site+'-browser-open').addEventListener('click',()=>action(async()=>show(await api('/api/browser/'+site+'/open','POST',{}))));
+  $(site+'-browser-check').addEventListener('click',()=>action(async()=>show(await api('/api/browser/'+site+'/status'))));
+}

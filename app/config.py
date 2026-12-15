@@ -42,8 +42,9 @@ class Settings(BaseModel):
     content_check_column: str = "Check Content"
     image_count_column: str = "SL Ảnh"
     max_rows: int = Field(default=1200, ge=2, le=5000)
-    generation_mode: Literal["api", "chatgpt", "chatgpt_web"] = "api"
+    generation_mode: Literal["api", "chatgpt", "chatgpt_web", "muse_web"] = "api"
     browser_proxy: str = ""
+    muse_url: str = ""
     image_model: str = "gpt-image-2.6-flare"
     image_size: str = "1536x864"
     image_quality: Literal["low", "medium", "high"] = "medium"
@@ -106,6 +107,14 @@ class Settings(BaseModel):
         from app.browser_ai import proxy_settings
         value = value.strip()
         proxy_settings(value)
+        return value
+
+    @field_validator("muse_url")
+    @classmethod
+    def valid_muse_url(cls, value):
+        value = value.strip()
+        if value and (not value.startswith("https://") or len(value) > 500 or any(c.isspace() for c in value)):
+            raise ValueError("Địa chỉ Muse cần bắt đầu bằng https://")
         return value
 
     @field_validator("spreadsheet_id")

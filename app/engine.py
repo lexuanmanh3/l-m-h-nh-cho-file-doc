@@ -25,6 +25,9 @@ def new_task(job_id_value, kind, version_id=None):
             "status": "pending", "attempts": 0, "lease_until": 0, "external_pending": ""}
 
 
+BROWSER_MODES = ("chatgpt_web", "muse_web")
+
+
 def find_version(job, version_id):
     for slot in job["slots"]:
         for version in slot["versions"]:
@@ -240,8 +243,8 @@ class Engine:
     def run_local_once(self):
         if not self.settings().auto_scan_enabled:
             # ChatGPT tự động costs no API budget, so keep working through accepted articles by itself.
-            if self.settings().generation_mode == "chatgpt_web":
-                return self.run_pending("chatgpt_web")
+            if self.settings().generation_mode in BROWSER_MODES:
+                return self.run_pending(BROWSER_MODES)
             return {"status": "disabled"}
         self.scan()
         scanner = self.store.get("automation/scanner") or {}
@@ -260,7 +263,7 @@ class Engine:
 
     def run_pending(self, mode):
         for job in self.store.list("jobs"):
-            if job["status"] == "archived" or job["config"].get("generation_mode") != mode:
+            if job["status"] == "archived" or job["config"].get("generation_mode") not in mode:
                 continue
             for task in job["tasks"]:
                 if task["status"] in {"pending", "submitted"}:
@@ -411,7 +414,7 @@ class Engine:
 
     def generator(self, settings):
         """OpenAI API, or a signed-in browser window for the chatgpt_web mode (no API budget)."""
-        if settings.generation_mode == "chatgpt_web":
+        if settings.generation_mode in BROWSER_MODES:
             if not self.browser_factory:
                 raise Conflict("Chế độ ChatGPT tự động chỉ chạy trên máy local")
             return self.browser_factory(settings)
