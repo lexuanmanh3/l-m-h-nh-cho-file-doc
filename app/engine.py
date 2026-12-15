@@ -465,7 +465,7 @@ class Engine:
     def simple_batch(self, job, settings, key):
         """Send the whole article plus one short request; keep every picture the AI returns, in order."""
         results = self.generator(settings).batch(job["document"], settings.simple_prompt_text,
-                                                 settings.max_images)
+                                                 settings.max_images)  # the provider adds the style samples
         if not results:
             raise ProviderRejected("AI không trả ảnh nào; xem cửa sổ trình duyệt rồi thử lại")
         base = slugify(job["source"].get("keyword") or job["document"]["title"]) or "anh"

@@ -2,6 +2,10 @@
 
 Trạng thái ngày 15/12/2026: **chưa xác nhận production**.
 
+## Ảnh mẫu phong cách cho Muse — 0.8.0
+
+Tải ảnh mẫu (tối đa 3, lưu PNG sạch metadata, tối đa 1600 px), rút màu chủ đạo, đính kèm vào mỗi yêu cầu Muse kèm câu yêu cầu làm đúng phong cách. Test: lưu/liệt kê/xóa, giới hạn 3 ảnh, file hỏng, màu chủ đạo, API (kể cả ảnh mẫu lớn hơn 400 KB). Chạy bằng Chrome thật với trang giả lập có ô chọn file hiển thị ảnh mẫu trên trang: ảnh mẫu được đính kèm, không bị lấy nhầm, lấy đúng 3/3 ảnh kết quả. 99 tests đạt. Chưa chạy với Muse thật (chưa biết chắc Muse có ô chọn file chuẩn).
+
 ## Muse kiểu đơn giản — 0.7.0
 
 Gửi cả bài + 1 câu yêu cầu vào cuộc chat có style mẫu, lấy cả bộ ảnh trả về, đọc vị trí đặt/alt từ các dòng đánh số, đặt slug theo alt. Test: đọc caption, slug tiếng Việt, pipeline gửi đúng 1 lần và giữ đủ 3 ảnh với vai trò/tên file đúng. Chạy bằng Chrome thật trên trang giả lập trả chữ trước rồi 3 ảnh cách nhau 5 giây: lấy đủ 3 ảnh đúng thứ tự và đúng alt; kịch bản ảnh vẽ muộn của 0.6.1 vẫn đạt. 97 tests đạt. Chưa chạy với Muse thật.

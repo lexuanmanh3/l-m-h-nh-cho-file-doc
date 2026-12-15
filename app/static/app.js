@@ -283,3 +283,12 @@ for(const [site,name] of [['chatgpt','ChatGPT'],['muse','Muse']]){
   $(site+'-browser-open').addEventListener('click',()=>action(async()=>show(await api('/api/browser/'+site+'/open','POST',{}))));
   $(site+'-browser-check').addEventListener('click',()=>action(async()=>show(await api('/api/browser/'+site+'/status'))));
 }
+
+async function loadStyle(){try{const data=await api('/api/style');const box=$('style-thumbs');box.replaceChildren();for(const name of data.images){const img=element('img');img.src='/api/style/'+encodeURIComponent(name)+'?t='+Date.now();img.alt='Ảnh mẫu';box.append(img);}
+  $('style-palette').textContent=data.images.length?('Màu chủ đạo rút từ ảnh mẫu: '+data.palette.join(', ')):'Chưa có ảnh mẫu.';
+  const sw=$('style-palette');for(const c of data.palette){const s=element('span',undefined,'swatch');s.style.background=c;sw.append(s);}}catch(e){}}
+$('style-upload').addEventListener('click',()=>action(async()=>{const files=[...$('style-file').files];if(!files.length)throw new Error('Chọn ảnh mẫu trước.');
+  for(const file of files){const response=await fetch('/api/style',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-App-Request':'1'},body:file});const data=await response.json();if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Không tải được ảnh mẫu.');}
+  $('style-file').value='';await loadStyle();},'Đã lưu ảnh mẫu. Các bài tiếp theo sẽ làm theo phong cách này.'));
+$('style-clear').addEventListener('click',()=>action(async()=>{await api('/api/style','DELETE');await loadStyle();},'Đã xóa ảnh mẫu.'));
+loadStyle();

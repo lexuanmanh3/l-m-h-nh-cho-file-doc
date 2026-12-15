@@ -46,6 +46,7 @@ class Settings(BaseModel):
     browser_proxy: str = ""
     muse_url: str = ""
     simple_prompt: bool = True
+    style_description: str = Field(default="", max_length=2000)
     simple_prompt_text: str = Field(default="bạn làm cho mình bộ hình này theo style mẫu", min_length=3, max_length=2000)
     image_model: str = "gpt-image-2.6-flare"
     image_size: str = "1536x864"
