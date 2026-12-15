@@ -45,6 +45,8 @@ class Settings(BaseModel):
     generation_mode: Literal["api", "chatgpt", "chatgpt_web", "muse_web"] = "api"
     browser_proxy: str = ""
     muse_url: str = ""
+    simple_prompt: bool = True
+    simple_prompt_text: str = Field(default="bạn làm cho mình bộ hình này theo style mẫu", min_length=3, max_length=2000)
     image_model: str = "gpt-image-2.6-flare"
     image_size: str = "1536x864"
     image_quality: Literal["low", "medium", "high"] = "medium"

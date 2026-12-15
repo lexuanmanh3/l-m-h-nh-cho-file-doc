@@ -86,6 +86,16 @@ def extract_json(text):
     return found
 
 
+CAPTION = re.compile(r"(?m)^\s*(\d+)\.\s*(.+?)\s+[—–-]\s+(.+?)\.\s*Alt:\s*(.+?)\s*$")
+
+
+def parse_captions(text):
+    """Read lines like '1. Thumbnail — đặt đầu bài. Alt: ...' from an AI reply, in number order."""
+    items = sorted(((int(m.group(1)), m) for m in CAPTION.finditer(text or "")), key=lambda x: x[0])
+    return [{"section": f"{m.group(2).strip()} — {m.group(3).strip()}"[:300],
+             "alt": m.group(4).strip().rstrip(".")[:400]} for _, m in items]
+
+
 def validate_plan(data, max_images):
     try:
         plan = ImagePlan.model_validate(data)
@@ -372,12 +382,13 @@ class ChatSiteWeb:
     """
 
     def __init__(self, session, url, name="Muse", max_images=10, plan_timeout=600, image_timeout=900,
-                 settle=10, load_timeout=90):
+                 settle=10, load_timeout=90, batch_timeout=1000, batch_settle=90):
         if not url.startswith("https://"):
             raise ProviderRejected(f"Chưa nhập địa chỉ {name} trong Cài đặt")
         self.session, self.url, self.name, self.max_images = session, url, name, max_images
         self.plan_timeout, self.image_timeout, self.settle = plan_timeout, image_timeout, settle
         self.load_timeout = load_timeout
+        self.batch_timeout, self.batch_settle = batch_timeout, batch_settle
 
     def open_login(self):
         self.session.open_plain(self.url)
@@ -400,6 +411,11 @@ class ChatSiteWeb:
         prompt = brief["prompt"] + IMAGE_SUFFIX
         data = self.session.call(lambda: self._ask(prompt, want_image=True), timeout=self.image_timeout + 120)
         return data, {"provider": self.name.lower() + "-web"}
+
+    def batch(self, document, instruction, max_images):
+        """Simple mode: the article plus one short request, in the chat that already holds the style sample."""
+        message = (document.get("title", "") + "\n\n" + document.get("text", "")).strip() + "\n\n" + instruction
+        return self.session.call(lambda: self._batch(message, max_images), timeout=self.batch_timeout + 120)
 
     # ---- browser thread only ----
     def _open(self):
@@ -433,14 +449,9 @@ class ChatSiteWeb:
 
     def _ask(self, prompt, want_image):
         page = self._open()
-        token = "REQ-" + os.urandom(4).hex().upper()
         before_images = {i["src"] for i in page.evaluate(IMAGES_JS, "")}
         before_text = page.inner_text("body")
-        box = page.locator(COMPOSER_ANY).last
-        box.click()
-        box.fill(prompt + f"\n(Mã yêu cầu: {token})")
-        page.wait_for_timeout(300)
-        box.press("Enter")
+        token = self._send(page, prompt)
         deadline = time.time() + (self.image_timeout if want_image else self.plan_timeout)
         last_state, stable_since = None, time.time()
         while time.time() < deadline:
@@ -476,6 +487,51 @@ class ChatSiteWeb:
         if want_image:
             raise ProviderRejected(f"{self.name} không trả ảnh trong {self.image_timeout // 60} phút")
         raise SafeRetry(f"{self.name} chưa trả kế hoạch ảnh; tác vụ sẽ được thử lại")
+
+    def _send(self, page, message):
+        token = "REQ-" + os.urandom(4).hex().upper()
+        box = page.locator(COMPOSER_ANY).last
+        box.click()
+        box.fill(message + f"\n(Mã yêu cầu: {token})")
+        page.wait_for_timeout(300)
+        box.press("Enter")
+        return token
+
+    def _batch(self, message, max_images):
+        page = self._open()
+        before_images = {i["src"] for i in page.evaluate(IMAGES_JS, "")}
+        token = self._send(page, message)
+        deadline = time.time() + self.batch_timeout
+        last_state, stable_since, images, text = None, time.time(), [], ""
+        while time.time() < deadline:
+            page.wait_for_timeout(3000)
+            if page.locator(CAPTCHA).count():
+                raise ProviderRejected(f"{self.name} đang hiện captcha; xử lý trong cửa sổ rồi thử lại")
+            text = page.inner_text("body")
+            images = [i for i in page.evaluate(IMAGES_JS, token)
+                      if i["src"] not in before_images and i["src"] not in self.session.used_images]
+            state = (len(text), tuple(i["src"] for i in images))
+            if state != last_state:
+                last_state, stable_since = state, time.time()
+            elif images and time.time() - stable_since >= self.batch_settle:
+                break  # A whole set takes a while; only stop once nothing has changed for a good moment.
+        if not images:
+            raise ProviderRejected(f"{self.name} không trả ảnh trong {self.batch_timeout // 60} phút")
+        reply = text[text.rfind(token) + len(token):] if token in text else ""
+        captions = parse_captions(reply)
+        results, seen = [], set()
+        for image in images:
+            data = self._download(page, image["src"])
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in seen or digest in self.session.used_images:
+                continue
+            seen.add(digest)
+            self.session.used_images.update({image["src"], digest})
+            caption = captions[len(results)] if len(results) < len(captions) else {}
+            results.append({"data": data, **caption})
+            if len(results) >= max_images:
+                break
+        return results
 
     @staticmethod
     def _download(page, src):

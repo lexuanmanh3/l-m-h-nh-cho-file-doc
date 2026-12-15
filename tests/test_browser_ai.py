@@ -123,7 +123,7 @@ def test_muse_mode_uses_browser_provider_and_validates_url(system):
     modes = []
     system.engine.browser_factory = lambda s: modes.append(s.generation_mode) or web
     system.engine.configure(system.engine.settings().model_copy(update={
-        "generation_mode": "muse_web", "muse_url": "https://muse.example/chat",
+        "generation_mode": "muse_web", "muse_url": "https://muse.example/chat", "simple_prompt": False,
         "browser_proxy": "socks5://127.0.0.1:60000"}))
     system.engine.sync([176])
     for _ in range(3):
@@ -147,7 +147,8 @@ def test_duplicate_picture_from_browser_is_rejected_and_retry_gets_new_one(syste
     web = Repeats()
     system.engine.browser_factory = lambda s: web
     system.engine.configure(system.engine.settings().model_copy(update={"generation_mode": "muse_web",
-                                                                         "muse_url": "https://muse.example"}))
+                                                                         "muse_url": "https://muse.example",
+                                                                         "simple_prompt": False}))
     ident = system.engine.sync([176])[0]["id"]
     run_next(system.engine, ident, "plan")
     run_next(system.engine, ident, "image")
@@ -159,3 +160,45 @@ def test_duplicate_picture_from_browser_is_rejected_and_retry_gets_new_one(syste
     run_next(system.engine, ident, "image")
     shas = [v["checks"]["sha256"] for v in active_versions(system.engine.job(ident))]
     assert len(shas) == 2 and len(set(shas)) == 2
+
+
+def test_parse_captions_reads_numbered_alt_lines():
+    from app.browser_ai import parse_captions
+    reply = ("Xong rồi, bộ 4 ảnh:\n1. Thumbnail — đặt đầu bài. Alt: Kích thước video Facebook chuẩn.\n"
+             "2. Bảng kích thước đề xuất — đặt ở mục Bảng kích thước. Alt: Bảng kích thước video\n")
+    captions = parse_captions(reply)
+    assert captions[0] == {"section": "Thumbnail — đặt đầu bài", "alt": "Kích thước video Facebook chuẩn"}
+    assert captions[1]["alt"] == "Bảng kích thước video"
+
+
+def test_slugify_vietnamese():
+    from app.engine import slugify
+    assert slugify("Kích thước video Facebook chuẩn theo vị trí đăng") == "kich-thuoc-video-facebook-chuan-theo-vi-tri"
+    assert slugify("Đường đi") == "duong-di"
+    assert slugify("!!") == ""
+
+
+def test_simple_mode_sends_whole_article_once_and_keeps_every_picture(system):
+    class Batch:
+        def __init__(self):
+            self.calls = []
+
+        def batch(self, document, instruction, max_images):
+            self.calls.append((document["title"], instruction, max_images))
+            return [{"data": png("orange"), "section": "Thumbnail — đặt đầu bài", "alt": "Kích thước video Facebook"},
+                    {"data": png("navy"), "section": "Bảng — đặt ở mục bảng", "alt": "Bảng kích thước"},
+                    {"data": png("olive")}]
+    web = Batch()
+    system.engine.browser_factory = lambda s: web
+    system.engine.configure(system.engine.settings().model_copy(update={
+        "generation_mode": "muse_web", "muse_url": "https://muse.example/chat"}))
+    ident = system.engine.sync([176])[0]["id"]
+    for _ in range(5):
+        system.engine.run_local_once()
+    job = system.engine.job(ident)
+    assert len(web.calls) == 1 and web.calls[0][1] == "bạn làm cho mình bộ hình này theo style mẫu"
+    versions = active_versions(job)
+    assert [v["brief"]["role"] for v in versions] == ["thumbnail", "illustration", "illustration"]
+    assert versions[0]["file_name"] == "kich-thuoc-video-facebook.webp"
+    assert versions[1]["brief"]["alt"] == "Bảng kích thước"
+    assert all(v["status"] == "awaiting_review" for v in versions)

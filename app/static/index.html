@@ -62,11 +62,13 @@
       <p class="help warning">Lưu ý: tự động hóa ChatGPT trái điều khoản của OpenAI, tài khoản có thể bị hạn chế.</p>
     </div>
     <div data-web-only="muse_web" class="chatgpt-account" hidden>
-      <div class="two-col muse-fields"><label>Địa chỉ Muse<input name="muse_url" placeholder="https://… (trang chat mới của Muse)" autocomplete="off" spellcheck="false"></label><label>Proxy 9proxy<input name="browser_proxy" placeholder="socks5://127.0.0.1:60000" autocomplete="off" spellcheck="false"></label></div>
+      <div class="two-col muse-fields"><label>Địa chỉ Muse<input name="muse_url" placeholder="https://… (link cuộc chat Muse đã có style mẫu)" autocomplete="off" spellcheck="false"></label><label>Proxy 9proxy<input name="browser_proxy" placeholder="socks5://127.0.0.1:60000" autocomplete="off" spellcheck="false"></label></div>
+      <div class="muse-simple"><label class="check"><input name="simple_prompt" type="checkbox"> Gửi kiểu đơn giản: cả bài viết + 1 câu yêu cầu, lấy cả bộ ảnh AI trả về</label>
+        <label>Câu yêu cầu<input name="simple_prompt_text" maxlength="2000"></label></div>
       <div><strong>Tài khoản Muse</strong><p id="muse-browser-status">Chưa kiểm tra.</p></div>
       <button id="muse-browser-open" type="button" class="primary">Đăng nhập Muse</button>
       <button id="muse-browser-check" type="button" class="secondary">Kiểm tra</button>
-      <p class="help">Dán địa chỉ trang chat mới của Muse và proxy (bật 9proxy trước), bấm <b>Lưu cấu hình</b>, rồi bấm Đăng nhập Muse. Đăng nhập trong cửa sổ Chrome riêng, xong thì <b>đóng cửa sổ đó</b> và bấm Kiểm tra.</p>
+      <p class="help">Dán link cuộc chat Muse đã có ảnh/style mẫu (tool gửi bài vào đúng cuộc chat đó) và proxy (bật 9proxy trước), bấm <b>Lưu cấu hình</b>, rồi bấm Đăng nhập Muse. Đăng nhập trong cửa sổ Chrome riêng, xong thì <b>đóng cửa sổ đó</b> và bấm Kiểm tra.</p>
       <p class="help warning">Lưu ý: Muse có thể cấm tự động hóa, tài khoản có thể bị hạn chế.</p>
     </div>
     <div data-api-only hidden>
