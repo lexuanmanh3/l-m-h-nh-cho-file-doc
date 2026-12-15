@@ -65,15 +65,24 @@ def chrome_path():
 
 
 def extract_json(text):
-    """Pull the first JSON object out of a chat reply, ignoring Markdown fences or extra prose."""
+    """Find the image plan in a chat page or reply: the last JSON object with an "images" list.
+
+    The page may also show the prompt itself (which contains the schema), so earlier objects are skipped.
+    """
     text = re.sub(r"```(?:json)?", "", text or "")
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise ProviderRejected("ChatGPT không trả JSON kế hoạch ảnh; xem cửa sổ ChatGPT rồi thử lại")
-    try:
-        return json.loads(text[start:end + 1])
-    except ValueError:
-        raise ProviderRejected("JSON kế hoạch từ ChatGPT bị lỗi cú pháp; thử lại tác vụ") from None
+    decoder = json.JSONDecoder()
+    found = None
+    for match in re.finditer(r"\{", text):
+        try:
+            value, _ = decoder.raw_decode(text, match.start())
+        except ValueError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("images"), list) and value["images"] and all(
+                isinstance(item, dict) and "slug" in item for item in value["images"]):
+            found = value
+    if found is None:
+        raise ProviderRejected("AI không trả JSON kế hoạch ảnh; xem cửa sổ trình duyệt rồi thử lại")
+    return found
 
 
 def validate_plan(data, max_images):
@@ -115,8 +124,11 @@ class BrowserSession:
                 with sync_playwright() as pw:
                     path = pw.chromium.executable_path
             self.profile_dir.mkdir(parents=True, exist_ok=True)
-            self.login_process = subprocess.Popen(
-                [path, f"--user-data-dir={self.profile_dir}", "--no-first-run", "--no-default-browser-check", url])
+            args = [path, f"--user-data-dir={self.profile_dir}", "--no-first-run", "--no-default-browser-check"]
+            proxy = proxy_settings(self.proxy)
+            if proxy:
+                args.append("--proxy-server=" + proxy["server"])
+            self.login_process = subprocess.Popen(args + [url])
         self.call(start, timeout=120)
 
     def call(self, fn, timeout=900):
@@ -314,3 +326,134 @@ def chatgpt_session(data_dir, proxy=""):
             session = BrowserSession(Path(data_dir) / "browser" / key, proxy)
             _sessions[key] = session
         return session
+
+
+def muse_session(data_dir, proxy=""):
+    """Separate profile for Muse, always launched through the configured proxy."""
+    with _sessions_lock:
+        session = _sessions.get("muse")
+        if session and session.proxy != proxy:
+            try:
+                session.close()
+            except Exception:
+                pass
+            session = None
+        if not session:
+            session = BrowserSession(Path(data_dir) / "browser" / "muse", proxy)
+            _sessions["muse"] = session
+        return session
+
+
+COMPOSER_ANY = "textarea:visible, [contenteditable='true']:visible"
+IMAGES_JS = """() => [...document.images].filter(i => i.naturalWidth >= 512 && i.naturalHeight >= 256)
+    .map(i => ({src: i.currentSrc || i.src, w: i.naturalWidth}))"""
+FETCH_JS = """async (src) => { const r = await fetch(src); const b = new Uint8Array(await r.arrayBuffer());
+    let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
+    return btoa(s); }"""
+
+
+class ChatSiteWeb:
+    """Any chat web app that answers with text and images (used for Muse).
+
+    It does not rely on the site's internal markup: it types into the visible message box, presses Enter,
+    then watches the page for new text and new large images until both stop changing.
+    """
+
+    def __init__(self, session, url, name="Muse", max_images=10, plan_timeout=300, image_timeout=420,
+                 settle=8):
+        if not url.startswith("https://"):
+            raise ProviderRejected(f"Chưa nhập địa chỉ {name} trong Cài đặt")
+        self.session, self.url, self.name, self.max_images = session, url, name, max_images
+        self.plan_timeout, self.image_timeout, self.settle = plan_timeout, image_timeout, settle
+
+    def open_login(self):
+        self.session.open_plain(self.url)
+        return {"logged_in": False, "captcha": False, "login_window_open": True}
+
+    def status(self):
+        if self.session.login_window_open():
+            return {"logged_in": False, "captcha": False, "login_window_open": True}
+        return self.session.call(self._status, timeout=90)
+
+    def plan(self, document):
+        schema = ImagePlan.model_json_schema()
+        schema["properties"]["images"]["maxItems"] = self.max_images
+        prompt = (PLAN_INSTRUCTIONS + json.dumps(schema, ensure_ascii=False) + "\nBÀI VIẾT (JSON):\n" +
+                  json.dumps(document, ensure_ascii=False))
+        text = self.session.call(lambda: self._ask(prompt, want_image=False), timeout=self.plan_timeout + 120)
+        return validate_plan(extract_json(text), self.max_images), {"provider": self.name.lower() + "-web"}
+
+    def generate(self, brief):
+        prompt = brief["prompt"] + IMAGE_SUFFIX
+        data = self.session.call(lambda: self._ask(prompt, want_image=True), timeout=self.image_timeout + 120)
+        return data, {"provider": self.name.lower() + "-web"}
+
+    # ---- browser thread only ----
+    def _open(self):
+        page = self.session.page()
+        page.goto(self.url, wait_until="domcontentloaded")
+        try:
+            page.wait_for_selector(COMPOSER_ANY, timeout=30_000)
+        except Exception:
+            if page.locator(CAPTCHA).count():
+                raise ProviderRejected(f"{self.name} đang hiện captcha; bấm Đăng nhập {self.name} để xử lý") from None
+            raise ProviderRejected(f"Không thấy ô nhập tin nhắn của {self.name}; có thể chưa đăng nhập "
+                                   f"hoặc giao diện đã đổi") from None
+        return page
+
+    def _status(self):
+        try:
+            self._open()
+        except ProviderRejected as exc:
+            return {"logged_in": False, "captcha": "captcha" in str(exc), "error": str(exc)}
+        return {"logged_in": True, "captcha": False}
+
+    def _ask(self, prompt, want_image):
+        page = self._open()
+        before_images = {i["src"] for i in page.evaluate(IMAGES_JS)}
+        before_text = page.inner_text("body")
+        box = page.locator(COMPOSER_ANY).last
+        box.click()
+        box.fill(prompt)
+        page.wait_for_timeout(300)
+        box.press("Enter")
+        deadline = time.time() + (self.image_timeout if want_image else self.plan_timeout)
+        last_state, stable_since = None, time.time()
+        while time.time() < deadline:
+            page.wait_for_timeout(2000)
+            if page.locator(CAPTCHA).count():
+                raise ProviderRejected(f"{self.name} đang hiện captcha; xử lý trong cửa sổ rồi thử lại")
+            text = page.inner_text("body")
+            new_images = [i for i in page.evaluate(IMAGES_JS) if i["src"] not in before_images]
+            state = (len(text), tuple(i["src"] for i in new_images))
+            if state != last_state:
+                last_state, stable_since = state, time.time()
+                continue
+            if time.time() - stable_since < self.settle:
+                continue
+            if want_image and new_images:
+                best = max(new_images, key=lambda i: i["w"])
+                return self._download(page, best["src"])
+            if not want_image and text != before_text:
+                try:
+                    extract_json(text)
+                    return text
+                except ProviderRejected:
+                    pass  # The reply may still be streaming; keep waiting.
+        if want_image:
+            raise ProviderRejected(f"{self.name} không trả ảnh trong thời gian chờ")
+        raise SafeRetry(f"{self.name} chưa trả kế hoạch ảnh; tác vụ sẽ được thử lại")
+
+    @staticmethod
+    def _download(page, src):
+        import base64
+        if src.startswith("data:"):
+            return base64.b64decode(src.split(",", 1)[1])
+        try:
+            return base64.b64decode(page.evaluate(FETCH_JS, src))
+        except Exception:
+            if src.startswith("https://"):
+                response = page.request.get(src)
+                if response.ok and response.body():
+                    return response.body()
+            raise ProviderRejected("Không tải được ảnh từ trang") from None

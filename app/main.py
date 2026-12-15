@@ -17,7 +17,7 @@ from app import chatgpt
 from app.engine import Conflict, Engine, find_version
 from app.google_login import COOKIE, LIFETIME, GoogleLogin, LoginError
 from app.media import MAX_BYTES, CloudArtifacts, LocalArtifacts
-from app.providers import ImagePlan, OpenAIProvider, SafeRetry
+from app.providers import ImagePlan, OpenAIProvider, ProviderRejected, SafeRetry
 from app.queue import CloudQueue
 from app.secrets import LocalVault, SecretVault, validate_secret_input
 from app.store import FirestoreStore, SQLiteStore
@@ -40,12 +40,23 @@ def services(env):
         save(store, "config/settings", Settings(generation_mode="chatgpt").model_dump())
     return Engine(store, artifacts, vault, lambda s: Workspace(s, vault), lambda s: OpenAIProvider(s, vault),
                   CloudQueue(env) if cloud else None,
-                  None if cloud else lambda s: chatgpt_web(env, s))
+                  None if cloud else lambda s: browser_provider(env, s))
 
 
 def chatgpt_web(env, settings):
     from app.browser_ai import ChatGPTWeb, chatgpt_session
     return ChatGPTWeb(chatgpt_session(env.data_dir), settings.max_images)
+
+
+def muse_web(env, settings):
+    from app.browser_ai import ChatSiteWeb, muse_session
+    return ChatSiteWeb(muse_session(env.data_dir, settings.browser_proxy), settings.muse_url, "Muse",
+                       settings.max_images)
+
+
+def browser_provider(env, settings, site=None):
+    site = site or ("muse" if settings.generation_mode == "muse_web" else "chatgpt")
+    return muse_web(env, settings) if site == "muse" else chatgpt_web(env, settings)
 
 
 def authenticate(request, env):
@@ -195,7 +206,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.5.1"}
+        return {"ok": True, "role": env.service_role, "version": "0.6.0"}
 
     @app.get("/")
     def dashboard(request: Request):
@@ -307,22 +318,26 @@ def create_app(env=None, engine=None):
         if env.app_env != "development":
             raise HTTPException(404)
 
-    @app.post("/api/browser/chatgpt/open")
-    def chatgpt_browser_open(request: Request):
+    @app.post("/api/browser/{site}/open")
+    def browser_open(site: Literal["chatgpt", "muse"], request: Request):
         require_local()
         try:
-            return chatgpt_web(env, request.app.state.engine.settings()).open_login()
+            return browser_provider(env, request.app.state.engine.settings(), site).open_login()
         except ImportError:
             raise HTTPException(503, "Chưa cài Playwright; chạy lại start-local.cmd") from None
+        except ProviderRejected as exc:
+            raise HTTPException(400, str(exc)) from None
         except Exception as exc:
-            log.warning("chatgpt_browser_open error_type=%s", type(exc).__name__)
-            raise HTTPException(502, "Không mở được trình duyệt ChatGPT: " + type(exc).__name__) from None
+            log.warning("browser_open error_type=%s", type(exc).__name__)
+            raise HTTPException(502, "Không mở được trình duyệt: " + type(exc).__name__) from None
 
-    @app.get("/api/browser/chatgpt/status")
-    def chatgpt_browser_status(request: Request):
+    @app.get("/api/browser/{site}/status")
+    def browser_status(site: Literal["chatgpt", "muse"], request: Request):
         require_local()
         try:
-            return chatgpt_web(env, request.app.state.engine.settings()).status()
+            return browser_provider(env, request.app.state.engine.settings(), site).status()
+        except ProviderRejected as exc:
+            return {"logged_in": False, "captcha": False, "error": str(exc)}
         except Exception as exc:
             return {"logged_in": False, "captcha": False, "error": type(exc).__name__}
 
