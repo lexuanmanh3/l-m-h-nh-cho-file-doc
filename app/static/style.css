@@ -21,3 +21,8 @@ dialog{width:min(900px,94vw);border:1px solid var(--line);border-radius:12px;pad
 @media(max-width:700px){.mode-cards{grid-template-columns:1fr}}
 .chatgpt-account>.muse-simple{flex:0 0 100%}
 .muse-simple .check{margin-bottom:8px}
+.style-box{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.style-thumbs{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.style-thumbs img{height:84px;border-radius:8px;border:1px solid var(--line)}
+.swatch{display:inline-block;width:14px;height:14px;border-radius:4px;margin-left:6px;vertical-align:middle;border:1px solid var(--line)}
+.style-box input[type=file]{width:auto}

@@ -49,9 +49,18 @@ def chatgpt_web(env, settings):
 
 
 def muse_web(env, settings):
+    from app import style
     from app.browser_ai import ChatSiteWeb, muse_session
-    return ChatSiteWeb(muse_session(env.data_dir, settings.browser_proxy), settings.muse_url, "Muse",
-                       settings.max_images)
+    web = ChatSiteWeb(muse_session(env.data_dir, settings.browser_proxy), settings.muse_url, "Muse",
+                      settings.max_images)
+    batch = web.batch
+
+    def with_style(document, instruction, max_images):
+        paths = style.list_images(env.data_dir)
+        return batch(document, instruction, max_images, paths,
+                     style.style_request(paths, settings.style_description))
+    web.batch = with_style
+    return web
 
 
 def browser_provider(env, settings, site=None):
@@ -172,7 +181,7 @@ def create_app(env=None, engine=None):
                     if origin and urlparse(origin).netloc != request.url.netloc:
                         raise HTTPException(403, "Origin không hợp lệ")
                 length = request.headers.get("content-length", "0")
-                limit = MAX_BYTES if path.endswith("/import-image") else 400000
+                limit = MAX_BYTES if path.endswith("/import-image") or path == "/api/style" else 400000
                 if not length.isdigit() or int(length) > limit:
                     raise HTTPException(413, "Nội dung yêu cầu quá lớn")
             response = await call_next(request)
@@ -206,7 +215,7 @@ def create_app(env=None, engine=None):
 
     @app.get("/healthz")
     def health():
-        return {"ok": True, "role": env.service_role, "version": "0.7.0"}
+        return {"ok": True, "role": env.service_role, "version": "0.8.0"}
 
     @app.get("/")
     def dashboard(request: Request):
@@ -340,6 +349,41 @@ def create_app(env=None, engine=None):
             return {"logged_in": False, "captcha": False, "error": str(exc)}
         except Exception as exc:
             return {"logged_in": False, "captcha": False, "error": type(exc).__name__}
+
+    @app.get("/api/style")
+    def style_list(request: Request):
+        require_local()
+        from app import style
+        paths = style.list_images(env.data_dir)
+        return {"images": [p.name for p in paths], "palette": style.palette(paths) if paths else []}
+
+    @app.get("/api/style/{name}")
+    def style_image(name: str, request: Request):
+        require_local()
+        from app import style
+        match = [p for p in style.list_images(env.data_dir) if p.name == name]
+        if not match:
+            raise HTTPException(404, "Không có ảnh mẫu này")
+        return FileResponse(match[0], media_type="image/png")
+
+    @app.post("/api/style")
+    async def style_add(request: Request):
+        require_local()
+        from app import style
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > MAX_BYTES:
+                raise HTTPException(413, "Ảnh vượt giới hạn 32 MB")
+            raw.extend(chunk)
+        name = await asyncio.to_thread(style.add_image, env.data_dir, bytes(raw))
+        return {"saved": name}
+
+    @app.delete("/api/style")
+    def style_clear(request: Request):
+        require_local()
+        from app import style
+        style.clear(env.data_dir)
+        return {"cleared": True}
 
     @app.post("/api/local/articles")
     def import_article(body: chatgpt.ArticleDraft, request: Request):

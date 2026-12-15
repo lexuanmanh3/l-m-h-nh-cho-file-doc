@@ -62,13 +62,19 @@
       <p class="help warning">Lưu ý: tự động hóa ChatGPT trái điều khoản của OpenAI, tài khoản có thể bị hạn chế.</p>
     </div>
     <div data-web-only="muse_web" class="chatgpt-account" hidden>
-      <div class="two-col muse-fields"><label>Địa chỉ Muse<input name="muse_url" placeholder="https://… (link cuộc chat Muse đã có style mẫu)" autocomplete="off" spellcheck="false"></label><label>Proxy 9proxy<input name="browser_proxy" placeholder="socks5://127.0.0.1:60000" autocomplete="off" spellcheck="false"></label></div>
+      <div class="two-col muse-fields"><label>Địa chỉ Muse<input name="muse_url" placeholder="https://… (trang chat mới của Muse)" autocomplete="off" spellcheck="false"></label><label>Proxy 9proxy<input name="browser_proxy" placeholder="socks5://127.0.0.1:60000" autocomplete="off" spellcheck="false"></label></div>
       <div class="muse-simple"><label class="check"><input name="simple_prompt" type="checkbox"> Gửi kiểu đơn giản: cả bài viết + 1 câu yêu cầu, lấy cả bộ ảnh AI trả về</label>
-        <label>Câu yêu cầu<input name="simple_prompt_text" maxlength="2000"></label></div>
+        <label>Câu yêu cầu<input name="simple_prompt_text" maxlength="2000"></label>
+        <div class="style-box"><strong>Ảnh mẫu phong cách</strong>
+          <p class="help">Tải lên 1 đến 3 ảnh mẫu. Mỗi bài, ứng dụng đính kèm các ảnh này và yêu cầu Muse làm đúng phong cách đó. Muốn đổi phong cách: bấm Xóa ảnh mẫu rồi tải ảnh khác.</p>
+          <div id="style-thumbs" class="style-thumbs"></div><p id="style-palette" class="help"></p>
+          <div class="image-actions"><input id="style-file" type="file" accept="image/*" multiple><button id="style-upload" type="button" class="secondary">Tải ảnh mẫu lên</button><button id="style-clear" type="button" class="secondary">Xóa ảnh mẫu</button></div>
+          <label>Mô tả phong cách (tùy chọn)<textarea name="style_description" rows="2" maxlength="2000" placeholder="Ví dụ: nền gradient xanh nhạt, chữ navy đậm, nhãn bo tròn"></textarea></label>
+        </div></div>
       <div><strong>Tài khoản Muse</strong><p id="muse-browser-status">Chưa kiểm tra.</p></div>
       <button id="muse-browser-open" type="button" class="primary">Đăng nhập Muse</button>
       <button id="muse-browser-check" type="button" class="secondary">Kiểm tra</button>
-      <p class="help">Dán link cuộc chat Muse đã có ảnh/style mẫu (tool gửi bài vào đúng cuộc chat đó) và proxy (bật 9proxy trước), bấm <b>Lưu cấu hình</b>, rồi bấm Đăng nhập Muse. Đăng nhập trong cửa sổ Chrome riêng, xong thì <b>đóng cửa sổ đó</b> và bấm Kiểm tra.</p>
+      <p class="help">Dán địa chỉ trang chat mới của Muse và proxy (bật 9proxy trước), bấm <b>Lưu cấu hình</b>, rồi bấm Đăng nhập Muse. Đăng nhập trong cửa sổ Chrome riêng, xong thì <b>đóng cửa sổ đó</b> và bấm Kiểm tra.</p>
       <p class="help warning">Lưu ý: Muse có thể cấm tự động hóa, tài khoản có thể bị hạn chế.</p>
     </div>
     <div data-api-only hidden>

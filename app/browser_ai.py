@@ -412,10 +412,30 @@ class ChatSiteWeb:
         data = self.session.call(lambda: self._ask(prompt, want_image=True), timeout=self.image_timeout + 120)
         return data, {"provider": self.name.lower() + "-web"}
 
-    def batch(self, document, instruction, max_images):
-        """Simple mode: the article plus one short request, in the chat that already holds the style sample."""
+    def batch(self, document, instruction, max_images, style_paths=(), style_text=""):
+        """Simple mode: the article plus one short request, with the style samples attached."""
         message = (document.get("title", "") + "\n\n" + document.get("text", "")).strip() + "\n\n" + instruction
-        return self.session.call(lambda: self._batch(message, max_images), timeout=self.batch_timeout + 120)
+        if style_text:
+            message += "\n" + style_text
+        paths = [str(path) for path in style_paths]
+        return self.session.call(lambda: self._batch(message, max_images, paths), timeout=self.batch_timeout + 120)
+
+    def _attach(self, page, paths):
+        """Put the style samples into the site's file picker, then give the upload time to finish."""
+        if not paths:
+            return
+        picker = page.locator("input[type=file]")
+        if not picker.count():
+            raise ProviderRejected(f"Không tìm thấy nút đính kèm ảnh trên {self.name}; giao diện có thể đã đổi")
+        picker.last.set_input_files(paths)
+        deadline, last, stable_since = time.time() + self.load_timeout, None, time.time()
+        while time.time() < deadline:
+            page.wait_for_timeout(1000)
+            current = page.evaluate("() => document.images.length"), page.inner_text("body")[-200:]
+            if current != last:
+                last, stable_since = current, time.time()
+            elif time.time() - stable_since >= 4:
+                break
 
     # ---- browser thread only ----
     def _open(self):
@@ -497,9 +517,13 @@ class ChatSiteWeb:
         box.press("Enter")
         return token
 
-    def _batch(self, message, max_images):
+    def _batch(self, message, max_images, style_paths=()):
         page = self._open()
         before_images = {i["src"] for i in page.evaluate(IMAGES_JS, "")}
+        self._attach(page, style_paths)
+        # The samples show up on the page as well; they must never come back as results.
+        before_images |= {i["src"] for i in page.evaluate(IMAGES_JS, "")}
+        style_hashes = {hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in style_paths}
         token = self._send(page, message)
         deadline = time.time() + self.batch_timeout
         last_state, stable_since, images, text = None, time.time(), [], ""
@@ -523,7 +547,7 @@ class ChatSiteWeb:
         for image in images:
             data = self._download(page, image["src"])
             digest = hashlib.sha256(data).hexdigest()
-            if digest in seen or digest in self.session.used_images:
+            if digest in seen or digest in self.session.used_images or digest in style_hashes:
                 continue
             seen.add(digest)
             self.session.used_images.update({image["src"], digest})
